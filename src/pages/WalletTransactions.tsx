@@ -13,8 +13,8 @@ const WalletTransactions = () => {
 
   // 加载交易记录
   useEffect(() => {
-    const loadTransactions = () => {
-      setTransactions(getTransactions())
+    const loadTransactions = async () => {
+      try { setTransactions(await getTransactions()) } catch { alert('流水加载失败，原数据未更改') }
     }
     
     loadTransactions()

@@ -32,6 +32,7 @@ import GomokuResultCard from '../../../components/GomokuResultCard'
 
 interface SpecialMessageRendererProps {
   message: Message
+  transferDetailPath?: string
   characterId: string
   characterName: string
   characterAvatar?: string
@@ -66,6 +67,7 @@ interface SpecialMessageRendererProps {
  */
 export const SpecialMessageRenderer: React.FC<SpecialMessageRendererProps> = ({
   message,
+  transferDetailPath,
   characterId,
   characterName,
   characterAvatar,
@@ -225,7 +227,7 @@ export const SpecialMessageRenderer: React.FC<SpecialMessageRendererProps> = ({
       <TransferCard
         message={message}
         onClick={() => {
-          navigate(`/chat/${currentChatId}/transfer/${message.id}`, {
+          navigate(transferDetailPath || `/chat/${currentChatId}/transfer/${message.id}`, {
             state: { characterName }
           })
         }}

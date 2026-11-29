@@ -5,6 +5,8 @@
 
 import { useState, useCallback } from 'react'
 import { groupChatManager, type GroupMessage } from '../../../utils/groupChatManager'
+import { sendMoneyMessage } from '../../../utils/walletMessages'
+import { nextMessageId } from '../../../utils/messageId'
 import { getUserInfo } from '../../../utils/userUtils'
 
 export const useGroupSpecialMessages = (
@@ -86,11 +88,14 @@ export const useGroupSpecialMessages = (
     setShowTransferSender(true)
   }, [])
 
-  const handleSendTransfer = useCallback((amount: number, message: string) => {
+  const handleSendTransfer = useCallback(async (amount: number, message: string) => {
     if (!groupId || !selectedTransferMember) return
     
     const userInfo = getUserInfo()
-    groupChatManager.addMessage(groupId, {
+    try {
+    await sendMoneyMessage({ kind: 'group', chatId: groupId }, {
+      id: `msg_${nextMessageId()}`, groupId, timestamp: Date.now(),
+      time: new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
       userId: 'user',
       userName: userInfo.realName,
       userAvatar: '',
@@ -111,7 +116,8 @@ export const useGroupSpecialMessages = (
     
     const updatedMsgs = groupChatManager.getMessages(groupId)
     setMessages(updatedMsgs)
-    // 🔥 不再强制滚动，让虚拟列表自动处理
+      return true
+    } catch (error) { alert(`发送失败：${error instanceof Error ? error.message : '请重试'}`); return false }
   }, [groupId, selectedTransferMember, setMessages])
 
   const cancelTransfer = useCallback(() => {
@@ -174,11 +180,14 @@ export const useGroupSpecialMessages = (
   }, [groupId, setMessages])
 
   // ===== 红包相关 =====
-  const handleSendRedPacket = useCallback((totalAmount: number, count: number, blessing: string) => {
+  const handleSendRedPacket = useCallback(async (totalAmount: number, count: number, blessing: string) => {
     if (!groupId) return
     
     const userInfo = getUserInfo()
-    groupChatManager.addMessage(groupId, {
+    try {
+    await sendMoneyMessage({ kind: 'group', chatId: groupId }, {
+      id: `msg_${nextMessageId()}`, groupId, timestamp: Date.now(),
+      time: new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
       userId: 'user',
       userName: userInfo.realName,
       userAvatar: '',
@@ -199,7 +208,8 @@ export const useGroupSpecialMessages = (
     
     const updatedMsgs = groupChatManager.getMessages(groupId)
     setMessages(updatedMsgs)
-    // 🔥 不再强制滚动，让虚拟列表自动处理
+      return true
+    } catch (error) { alert(`发送失败：${error instanceof Error ? error.message : '请重试'}`); return false }
   }, [groupId, setMessages])
 
   return {

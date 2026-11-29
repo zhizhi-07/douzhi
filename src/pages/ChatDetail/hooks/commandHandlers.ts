@@ -1,3 +1,5 @@
+import { ensureMessagesLoaded } from '../../../utils/simpleMessageManager'
+import { settleTransfer } from '../../../utils/walletMessages'
 /**
  * AI指令处理器
  * 统一处理所有AI指令，消除重复代码
@@ -7,7 +9,7 @@ import type { Message } from '../../../types/chat'
 import { createMessage } from '../../../utils/messageUtils'
 import { characterService } from '../../../services/characterService'
 import { addCouplePhoto, addCoupleMessage, addCoupleAnniversary } from '../../../utils/coupleSpaceContentUtils'
-import { createIntimatePayRelationAsync, getBalance, setBalance, addTransaction } from '../../../utils/walletUtils'
+import { createIntimatePayRelationAsync, changeWallet } from '../../../utils/walletUtils'
 import { blacklistManager } from '../../../utils/blacklistManager'
 import {
   acceptCoupleSpaceInvite,
@@ -184,74 +186,14 @@ export const receiveTransferHandler: CommandHandler = {
   // 🔥 宽松匹配：支持更多变体，包括[手机操作:收款]格式
   pattern: /[\[【](?:接收转账|收下转账|收款|同意转账|回.*?转账|接受转账|转账[:：]?接受|转账[:：]?接收|转账[:：]?收下|转账[:：]?同意|转账[:：]?回|手机操作[:：](?:收款|接收转账|收下转账|领取转账))[\]】]/,
   handler: async (match, content, { setMessages, character, chatId }) => {
-    let transferUpdated = false
     const charName = character?.nickname || character?.realName || '对方'
-
-    // 🔥 一次性更新：同时更新转账状态和添加系统消息
-    setMessages(prev => {
-      const lastPending = [...prev].reverse().find(
-        msg => msg.messageType === 'transfer' && msg.type === 'sent' && msg.transfer?.status === 'pending'
-      )
-
-      if (!lastPending) {
-        console.log('❌ [接收转账] 没有找到待处理的转账')
-        return prev
-      }
-
-      console.log(`💰 [接收转账] 找到转账消息ID=${lastPending.id}, 金额=¥${lastPending.transfer?.amount}, 当前状态=${lastPending.transfer?.status}`)
-
-      // 🔥 强制创建全新的数组和对象，确保React检测到深层变化
-      const updated = prev.map(msg => {
-        if (msg.id === lastPending.id) {
-          // 创建全新的对象，包括嵌套的transfer对象
-          return {
-            id: msg.id,
-            type: msg.type,
-            content: msg.content,
-            time: msg.time,
-            timestamp: msg.timestamp,
-            messageType: msg.messageType,
-            transfer: {
-              amount: msg.transfer!.amount,
-              message: msg.transfer!.message,
-              status: 'received' as const  // 新状态
-            },
-            // 保留其他可能存在的属性
-            ...(msg.quotedMessage && { quotedMessage: msg.quotedMessage }),
-            ...(msg.aiReadableContent && { aiReadableContent: msg.aiReadableContent })
-          } as Message
-        }
-        return msg
-      })
-
-      // 🔥 创建系统消息
-      const systemMsg: Message = {
-        id: Date.now() + Math.random(),
-        type: 'system',
-        content: `${charName}已收款`,
-        time: new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
-        timestamp: Date.now(),
-        messageType: 'system',
-        aiReadableContent: `${charName}接受了你的转账`
-      }
-
-      // 🔥 一次性添加系统消息
-      const finalMessages = [...updated, systemMsg]
-
-      // 🔥 立即保存到IndexedDB
-      saveMessages(chatId, finalMessages)
-      console.log('💾 [接收转账] 状态已更新并保存, status=received')
-      transferUpdated = true
-
-      return finalMessages
-    })
-
+    const pending = [...await ensureMessagesLoaded(chatId)].reverse().find(msg => msg.messageType === 'transfer' && msg.type === 'sent' && msg.transfer?.status === 'pending')
+    if (pending) {
+      const messages = await settleTransfer({ kind: 'private', chatId }, pending.id, 'receive', { id: 'peer', name: charName }, charName)
+      setMessages(() => messages)
+    }
     // 🔥 即使没有找到待处理的转账，也要移除指令文本，避免显示给用户
     const remainingText = content.replace(match[0], '').trim()
-
-    if (!transferUpdated) {
-      console.log('⚠️ [接收转账] 未找到待处理的转账，但仍移除指令文本')
-    }
 
     return {
       handled: true,
@@ -268,57 +210,13 @@ export const rejectTransferHandler: CommandHandler = {
   // 🔥 宽松匹配：支持多种变体，包括[手机操作:退还转账]格式
   pattern: /[\[【](?:退还(?:转账)?|拒绝(?:转账)?|不要(?:转账)?|不收(?:转账)?|退回(?:转账)?|转账[:：]?拒绝|转账[:：]?退还|转账[:：]?退回|转账[:：]?不要|转账[:：]?不收|手机操作[:：](?:退还|退回|拒绝)(?:转账)?)[\]】]|^退还$/,
   handler: async (match, content, { setMessages, character, chatId }) => {
-    let transferFound = false
     const charName = character?.nickname || character?.realName || '对方'
-
-    // 🔥 一次性更新：同时更新转账状态和添加系统消息
-    setMessages(prev => {
-      // 查找最近的待处理转账（只有pending状态才能退还）
-      const lastPending = [...prev].reverse().find(
-        msg => msg.messageType === 'transfer' && msg.type === 'sent' && msg.transfer?.status === 'pending'
-      )
-
-      if (!lastPending) {
-        console.log('❌ 没有找到可退还的转账')
-        return prev
-      }
-
-      transferFound = true
-      const amount = lastPending.transfer?.amount || 0
-
-      const updated = prev.map(msg =>
-        msg.id === lastPending.id
-          ? { ...msg, transfer: { ...msg.transfer!, status: 'expired' as const } }
-          : msg
-      )
-
-      // 🔥 创建系统消息
-      const systemMsg: Message = {
-        id: Date.now() + Math.random(),
-        type: 'system',
-        content: `${charName}已退还 ¥${amount.toFixed(2)}`,
-        time: new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
-        timestamp: Date.now(),
-        messageType: 'system',
-        aiReadableContent: `${charName}退还了你的转账¥${amount.toFixed(2)}`
-      }
-
-      // 🔥 一次性添加系统消息
-      const finalMessages = [...updated, systemMsg]
-
-      // 🔥 手动保存到IndexedDB
-      saveMessages(chatId, finalMessages)
-      console.log('💾 [转账退还] 状态已保存到IndexedDB')
-
-      return finalMessages
-    })
-
-    // 🔥 即使没有找到待处理的转账，也要移除指令文本，避免显示给用户
-    const remainingText = content.replace(match[0], '').trim()
-
-    if (!transferFound) {
-      console.log('⚠️ [退还转账] 未找到待处理的转账，但仍移除指令文本')
+    const pending = [...await ensureMessagesLoaded(chatId)].reverse().find(msg => msg.messageType === 'transfer' && msg.type === 'sent' && msg.transfer?.status === 'pending')
+    if (pending) {
+      const messages = await settleTransfer({ kind: 'private', chatId }, pending.id, 'reject', { id: 'peer', name: charName }, charName)
+      setMessages(() => messages)
     }
+    const remainingText = content.replace(match[0], '').trim()
 
     return {
       handled: true,
@@ -3554,18 +3452,7 @@ export const purchaseHandler: CommandHandler = {
 
     console.log('🛍️ [购买] 检测到购买指令:', { productName, price, note })
 
-    // 增加用户零钱
-    const currentBalance = getBalance()
-    const newBalance = currentBalance + price
-    setBalance(newBalance)
-
-    // 添加交易记录
-    addTransaction({
-      type: 'income',
-      amount: price.toFixed(2),
-      description: `${aiName}购买了${productName}`,
-      characterName: aiName
-    })
+    await changeWallet(price, { type: 'income', description: `${aiName}购买了${productName}`, characterName: aiName })
 
     // 创建购买系统消息
     const purchaseMsg = createMessageObj('purchase', {

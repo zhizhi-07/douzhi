@@ -1,7 +1,9 @@
-import { useState, useCallback } from 'react'
+import { sendPrivatePaymentRequest } from '../../../utils/walletMessages'
+import { nextMessageId } from '../../../utils/messageId'
+import { useState, useCallback, useEffect } from 'react'
 import { Message } from '../../../types/chat'
 import { saveMessages } from '../../../utils/simpleMessageManager'
-import { getIntimatePayRelations, type IntimatePayRelation } from '../../../utils/walletUtils'
+import { getIntimatePayRelationsAsync } from '../../../utils/walletUtils'
 import { getUserInfo } from '../../../utils/userUtils'
 
 /**
@@ -15,139 +17,30 @@ export const usePaymentRequest = (
 ) => {
   const [showPaymentRequestSender, setShowPaymentRequestSender] = useState(false)
 
-  /**
-   * 检查是否有可用的亲密付
-   */
-  const hasIntimatePay = useCallback(() => {
-    const relations = getIntimatePayRelations()
-    const relation = relations.find((r: IntimatePayRelation) => 
-      r.characterId === characterId && 
-      r.type === 'character_to_user' &&
-      r.usedAmount < r.monthlyLimit
-    )
-    return !!relation
-  }, [characterId])
+  const [hasIntimatePay, setHasIntimatePay] = useState(false)
+  useEffect(() => {
+    let active = true
+    getIntimatePayRelationsAsync().then(relations => {
+      if (active) setHasIntimatePay(relations.some(r => r.characterId === characterId && r.type === 'character_to_user' && r.usedAmount < r.monthlyLimit))
+    }).catch(() => {})
+    return () => { active = false }
+  }, [characterId, showPaymentRequestSender])
 
-  /**
-   * 发送代付请求
-   */
-  const sendPaymentRequest = useCallback((
-    itemName: string,
-    amount: number,
-    note: string,
-    paymentMethod: 'ai' | 'self' | 'intimate'
-  ) => {
-    const userInfo = getUserInfo()
-    const userName = userInfo.nickname || userInfo.realName || '用户'
-
-    // 根据支付方式决定消息类型和状态
-    let messageType: Message['type'] = 'sent'
-    let status: 'pending' | 'paid' | 'rejected' = 'pending'
-    let systemMessage: Message | null = null
-
-    // 自己支付：直接完成，生成系统消息
-    if (paymentMethod === 'self') {
-      status = 'paid'
-      
-      // 扣除用户钱包（这里只是记录，实际钱包逻辑可以后续完善）
-      console.log(`💰 [代付] 用户自己支付 ¥${amount}`)
-      
-      systemMessage = {
-        id: Date.now() + 1,
-        type: 'system',
-        content: `你使用自己的钱购买了 ${itemName} ¥${amount.toFixed(2)}`,
-        time: new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
-        timestamp: Date.now() + 1,
-        messageType: 'system'
+  const sendPaymentRequest = useCallback(async (itemName: string, amount: number, note: string, paymentMethod: 'ai' | 'self' | 'intimate') => {
+    try {
+      const userInfo = getUserInfo(), userName = userInfo.nickname || userInfo.realName || '用户'
+      const relation = paymentMethod === 'intimate' ? (await getIntimatePayRelationsAsync()).find(r => r.characterId === characterId && r.type === 'character_to_user') : undefined
+      const message: Message = {
+        id: nextMessageId(), type: 'sent', content: `[代付] ${itemName} ¥${amount.toFixed(2)}`,
+        aiReadableContent: `[用户发起代付请求] 商品：${itemName}，金额：¥${amount.toFixed(2)}，支付方式：${paymentMethod}，状态：${paymentMethod === 'ai' ? '待确认' : '已支付'}`,
+        time: new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }), timestamp: Date.now(), messageType: 'paymentRequest',
+        paymentRequest: { itemName, amount, note, paymentMethod, status: paymentMethod === 'ai' ? 'pending' : 'paid', requesterId: 'user', requesterName: userName, payerId: paymentMethod === 'ai' ? characterId : undefined, payerName: paymentMethod === 'ai' || paymentMethod === 'intimate' ? characterName : undefined }
       }
-    }
-
-    // 亲密付：直接完成，生成系统消息
-    if (paymentMethod === 'intimate') {
-      const relations = getIntimatePayRelations()
-      const relation = relations.find((r: IntimatePayRelation) => 
-        r.characterId === characterId && 
-        r.type === 'character_to_user'
-      )
-
-      if (!relation) {
-        alert('未开通亲密付')
-        return
-      }
-
-      const remaining = relation.monthlyLimit - relation.usedAmount
-      if (remaining < amount) {
-        alert(`亲密付余额不足，剩余 ¥${remaining.toFixed(2)}`)
-        return
-      }
-
-      status = 'paid'
-
-      // 扣除亲密付额度
-      relation.usedAmount += amount
-      localStorage.setItem('intimate_pay_relations', JSON.stringify(relations))
-      console.log(`💳 [代付] 使用亲密付支付 ¥${amount}，剩余额度 ¥${(relation.monthlyLimit - relation.usedAmount).toFixed(2)}`)
-
-      systemMessage = {
-        id: Date.now() + 1,
-        type: 'system',
-        content: `你使用了 ${characterName} 的亲密付购买 ${itemName} ¥${amount.toFixed(2)}`,
-        time: new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
-        timestamp: Date.now() + 1,
-        messageType: 'system'
-      }
-    }
-
-    // 创建代付消息
-    const paymentMessage: Message = {
-      id: Date.now(),
-      type: messageType,
-      content: `[代付] ${itemName} ¥${amount.toFixed(2)}`,
-      aiReadableContent: `[用户发起代付请求] 商品：${itemName}，金额：¥${amount.toFixed(2)}${note ? `，备注：${note}` : ''}，支付方式：${
-        paymentMethod === 'ai' ? 'AI代付（需要你确认，15分钟内有效，过期后会自动失效）' :
-        paymentMethod === 'self' ? '用户自己支付（已完成）' :
-        '亲密付（已完成）'
-      }`,
-      time: new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
-      timestamp: Date.now(),
-      messageType: 'paymentRequest',
-      paymentRequest: {
-        itemName,
-        amount,
-        note: note || undefined,
-        paymentMethod,
-        status,
-        requesterId: 'user',
-        requesterName: userName,
-        payerId: paymentMethod === 'ai' ? characterId : undefined,
-        payerName: paymentMethod === 'ai' ? characterName : paymentMethod === 'intimate' ? characterName : undefined
-      }
-    }
-
-    // 更新消息列表
-    setMessages(prev => {
-      const newMessages = systemMessage 
-        ? [...prev, paymentMessage, systemMessage]
-        : [...prev, paymentMessage]
-      
-      // 保存到 IndexedDB
-      saveMessages(chatId, newMessages)
-      console.log('💾 [代付] 消息已保存到IndexedDB')
-      
-      return newMessages
-    })
-
-    console.log('📤 [代付] 发送代付请求:', {
-      itemName,
-      amount,
-      paymentMethod,
-      status,
-      '最终状态': status === 'pending' ? '待确认' : status === 'paid' ? '已支付' : '已拒绝'
-    })
-    
-    if (paymentMethod === 'ai' && status !== 'pending') {
-      console.error('⚠️ [代付错误] AI代付的状态应该是pending，但实际是:', status)
-    }
+      const messages = await sendPrivatePaymentRequest(chatId, message, relation?.characterName)
+      setMessages(() => messages)
+      setShowPaymentRequestSender(false)
+      return true
+    } catch (error) { alert(`支付失败：${error instanceof Error ? error.message : '请重试'}`); return false }
   }, [chatId, characterId, characterName, setMessages])
 
   /**
@@ -348,7 +241,7 @@ export const usePaymentRequest = (
   return {
     showPaymentRequestSender,
     setShowPaymentRequestSender,
-    hasIntimatePay: hasIntimatePay(),
+    hasIntimatePay,
     sendPaymentRequest,
     acceptPayment,
     rejectPayment,

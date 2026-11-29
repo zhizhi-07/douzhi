@@ -662,6 +662,7 @@ function App() {
           <Route path="/chat/:id/memory-summary" element={<MemorySummary />} />
           <Route path="/chat/:id/history" element={<ChatHistorySearch />} />
           <Route path="/chat/:chatId/transfer/:messageId" element={<TransferDetail />} />
+          <Route path="/group/:chatId/transfer/:messageId" element={<TransferDetail />} />
           <Route path="/couple-space" element={<CoupleSpace />} />
           <Route path="/couple-album" element={<CoupleAlbum />} />
           <Route path="/couple-anniversary" element={<CoupleAnniversary />} />

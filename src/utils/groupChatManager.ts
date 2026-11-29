@@ -490,6 +490,15 @@ class GroupChatManager {
     return promise
   }
 
+  acceptCommittedMessages(groupId: string, messages: GroupMessage[]): void {
+    messagesCache.set(groupId, mergeMessages(this.getMessages(groupId), messages))
+    loadedGroups.add(groupId)
+    const last = this.getMessages(groupId).slice(-1)[0]
+    if (last) void this.updateGroup(groupId, { lastMessage: last.content, lastMessageTime: last.time, lastMessageTimestamp: last.timestamp }).catch(error => console.error('群聊预览更新失败，交易已保存:', error))
+    window.dispatchEvent(new Event('storage'))
+    window.dispatchEvent(new CustomEvent('chat-message-saved', { detail: { chatId: groupId, messageType: 'group' } }))
+  }
+
   async flushMessages(groupId: string): Promise<void> {
     await messageWrites.get(groupId)
   }

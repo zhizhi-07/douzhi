@@ -4,7 +4,24 @@ export function mergeMessages<T extends { id: string | number; timestamp?: numbe
 ): T[] {
   const merged = new Map<string | number, T>()
   for (const message of existing) if (message?.id != null) merged.set(message.id, message)
-  for (const message of incoming) if (message?.id != null) merged.set(message.id, message)
+  for (const message of incoming) if (message?.id != null) {
+    const current = merged.get(message.id) as any
+    const next = { ...message } as any
+    // Old paginated/AI snapshots must not resurrect settled money or spend a packet twice.
+    if (current?.transfer && next.transfer) {
+      next.transfer = { ...next.transfer, ...current.transfer,
+        status: current.transfer.status !== 'pending' ? current.transfer.status : next.transfer.status }
+    }
+    if (current?.redPacket && next.redPacket) {
+      const claims = new Map((next.redPacket.received || []).map((r: any) => [r.userId, r]))
+      for (const claim of current.redPacket.received || []) claims.set(claim.userId, claim)
+      const received = [...claims.values()] as any[]
+      next.redPacket = { ...next.redPacket, ...current.redPacket, received,
+        remainingCount: current.redPacket.count - received.length,
+        remaining: Math.round((current.redPacket.totalAmount - received.reduce((sum, r) => sum + r.amount, 0)) * 100) / 100 }
+    }
+    merged.set(message.id, next)
+  }
   return [...merged.values()].sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0))
 }
 

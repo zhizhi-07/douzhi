@@ -4,7 +4,7 @@ import { getCharacterById } from '../utils/characterManager'
 import { saveMessages, loadMessages } from '../utils/simpleMessageManager'
 import type { Message } from '../types/chat'
 import StatusBar from '../components/StatusBar'
-import { getIntimatePayRelations, useIntimatePay, type IntimatePayRelation, getBalance, setBalance, addTransaction } from '../utils/walletUtils'
+import { getIntimatePayRelationsAsync, useIntimatePay, type IntimatePayRelation, getBalance, changeWallet } from '../utils/walletUtils'
 import { getImage } from '../utils/unifiedStorage'
 
 interface FoodItem {
@@ -250,29 +250,19 @@ const PaymentRequest = () => {
       // 给TA点外卖模式
       if (paymentMethod === 'self') {
         // 使用零钱支付 - 扣除余额
-        const currentBalance = getBalance()
+        const currentBalance = await getBalance()
         
         if (currentBalance < totalPrice) {
           alert(`零钱余额不足！当前余额：¥${currentBalance.toFixed(2)}，需要：¥${totalPrice.toFixed(2)}`)
           return
         }
         
-        // 扣除余额
-        const newBalance = currentBalance - totalPrice
-        setBalance(newBalance)
-        
-        // 添加交易记录
-        addTransaction({
-          type: 'intimate_pay',
-          amount: totalPrice.toFixed(2),
-          description: `给 ${character.nickname || character.realName} 点外卖`,
-          characterName: character.nickname || character.realName
-        })
-        
-        console.log(`💰 使用零钱支付 ¥${totalPrice.toFixed(2)}，剩余余额 ¥${newBalance.toFixed(2)}`)
+        try {
+          await changeWallet(-totalPrice, { type: 'intimate_pay', description: `给 ${character.nickname || character.realName} 点外卖`, characterName: character.nickname || character.realName })
+        } catch (error) { alert(`支付失败：${error instanceof Error ? error.message : '请重试'}`); return }
       } else if (paymentMethod === 'intimate') {
         // 使用亲密付
-        const allRelations = getIntimatePayRelations()
+        const allRelations = await getIntimatePayRelationsAsync()
         const availableRelations = allRelations.filter((r: IntimatePayRelation) => 
           r.type === 'character_to_user' && 
           (r.monthlyLimit - r.usedAmount) >= totalPrice
@@ -287,7 +277,7 @@ const PaymentRequest = () => {
         intimatePayProvider = availableRelations[0]
         
         // 扣除亲密付额度
-        const success = useIntimatePay(intimatePayProvider.characterName, totalPrice)
+        const success = await useIntimatePay(intimatePayProvider.characterName, totalPrice)
         if (!success) {
           alert('使用亲密付失败，请重试')
           return

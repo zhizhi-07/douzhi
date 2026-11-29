@@ -13,8 +13,8 @@ const Wallet = () => {
 
   // 加载余额
   useEffect(() => {
-    const loadBalance = () => {
-      setBalance(getBalance())
+    const loadBalance = async () => {
+      try { setBalance(await getBalance()) } catch { alert('钱包加载失败，原数据未更改') }
     }
     
     loadBalance()
@@ -26,15 +26,19 @@ const Wallet = () => {
       }
     }
     
+    window.addEventListener('wallet-changed', loadBalance)
+    window.addEventListener('focus', loadBalance)
     document.addEventListener('visibilitychange', handleVisibilityChange)
     
     return () => {
+      window.removeEventListener('wallet-changed', loadBalance)
+      window.removeEventListener('focus', loadBalance)
       document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
   }, [])
 
   // 充值
-  const handleRecharge = () => {
+  const handleRecharge = async () => {
     const amount = prompt('请输入充值金额：')
     if (!amount || isNaN(parseFloat(amount))) return
     
@@ -44,11 +48,13 @@ const Wallet = () => {
       return
     }
 
-    const success = recharge(rechargeAmount)
+    try {
+    const success = await recharge(rechargeAmount)
     if (success) {
-      setBalance(getBalance())
-      alert(`充值成功！当前余额：¥${getBalance().toFixed(2)}`)
+      setBalance(await getBalance())
+      alert(`充值成功！当前余额：¥${(await getBalance()).toFixed(2)}`)
     }
+    } catch (error) { alert(`充值失败：${error instanceof Error ? error.message : '请重试'}`) }
   }
 
   const menuItems = [

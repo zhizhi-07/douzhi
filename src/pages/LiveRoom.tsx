@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { liveStreamService, LiveStream, GIFT_LIST, GiftType, LeaderboardEntry, FanClubMembership } from '../services/liveStreamService';
 import { getUserInfo } from '../utils/userUtils';
-import { getBalance, setBalance, addTransaction, getIntimatePayRelation, useIntimatePay, IntimatePayRelation } from '../utils/walletUtils';
+import { getBalance, changeWallet, recharge, rechargeWithIntimatePay, getIntimatePayRelationsAsync, IntimatePayRelation } from '../utils/walletUtils';
 
 interface Message {
     id: string;
@@ -162,10 +162,10 @@ const LiveRoom = () => {
                     setLeaderboard(liveStreamService.generateLeaderboard(id));
                     
                     // 加载钱包余额
-                    setWalletBalance(getBalance());
+                    getBalance().then(setWalletBalance).catch(() => alert('钱包加载失败'));
                     
                     // 加载亲密付关系（角色给用户的）
-                    const intimacyRel = getIntimatePayRelation(streamData.streamerId, 'character_to_user');
+                    const intimacyRel = (await getIntimatePayRelationsAsync()).find(r => r.characterId === streamData.streamerId && r.type === 'character_to_user');
                     if (intimacyRel) {
                         setIntimacyPayRelation(intimacyRel);
                     }
@@ -1425,19 +1425,12 @@ const LiveRoom = () => {
                                 return (
                                     <button
                                         key={gift.id}
-                                        onClick={() => {
+                                        onClick={async () => {
                                             if (canAfford) {
-                                                // 扣除零钱
-                                                const newBalance = walletBalance - giftCost;
-                                                setBalance(newBalance);
-                                                setWalletBalance(newBalance);
-                                                // 添加交易记录
-                                                addTransaction({
-                                                    type: 'intimate_pay',
-                                                    amount: giftCost.toFixed(2),
-                                                    description: `直播间送礼 - ${gift.name}`,
-                                                    characterName: stream?.streamerName
-                                                });
+                                                try {
+                                                    await changeWallet(-giftCost, { type: 'intimate_pay', description: `直播间送礼 - ${gift.name}`, characterName: stream?.streamerName });
+                                                    setWalletBalance(await getBalance());
+                                                } catch (error) { alert(`支付失败：${error instanceof Error ? error.message : '请重试'}`); return; }
                                                 handleSendGift(gift);
                                             } else {
                                                 setShowGiftPanel(false);
@@ -1514,18 +1507,10 @@ const LiveRoom = () => {
                             ].map((item, i) => (
                                 <button
                                     key={i}
-                                    onClick={() => {
+                                    onClick={async () => {
                                         if (paymentMethod === 'wallet') {
-                                            // 零钱充值（模拟）
-                                            const newBalance = walletBalance + item.amount;
-                                            setBalance(newBalance);
-                                            setWalletBalance(newBalance);
-                                            // 添加交易记录
-                                            addTransaction({
-                                                type: 'recharge',
-                                                amount: item.amount.toFixed(2),
-                                                description: '零钱充值'
-                                            });
+                                            try { await recharge(item.amount); setWalletBalance(await getBalance()); }
+                                            catch (error) { alert(`充值失败：${error instanceof Error ? error.message : '请重试'}`); return; }
                                             setShowRecharge(false);
                                             setPaymentNotification({
                                                 show: true,
@@ -1539,22 +1524,11 @@ const LiveRoom = () => {
                                                 ? intimacyPayRelation.monthlyLimit - intimacyPayRelation.usedAmount 
                                                 : 0;
                                             if (remaining >= item.amount && stream) {
-                                                // 使用亲密付
-                                                const success = useIntimatePay(stream.streamerName, item.amount);
-                                                if (success) {
-                                                    // 充值到零钱
-                                                    const newBalance = walletBalance + item.amount;
-                                                    setBalance(newBalance);
-                                                    setWalletBalance(newBalance);
-                                                    // 添加交易记录
-                                                    addTransaction({
-                                                        type: 'intimate_pay',
-                                                        amount: item.amount.toFixed(2),
-                                                        description: `${stream.streamerName}的亲密付充值`,
-                                                        characterName: stream.streamerName
-                                                    });
+                                                try { await rechargeWithIntimatePay(stream.streamerName, item.amount); setWalletBalance(await getBalance()); }
+                                                catch (error) { alert(`充值失败：${error instanceof Error ? error.message : '请重试'}`); return; }
+                                                {
                                                     // 刷新亲密付关系
-                                                    const updatedRel = getIntimatePayRelation(stream.streamerId, 'character_to_user');
+                                                    const updatedRel = (await getIntimatePayRelationsAsync()).find(r => r.characterId === stream.streamerId && r.type === 'character_to_user');
                                                     if (updatedRel) setIntimacyPayRelation(updatedRel);
                                                     
                                                     setShowRecharge(false);

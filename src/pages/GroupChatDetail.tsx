@@ -1,3 +1,4 @@
+import { settleTransfer, claimGroupPacket } from '../utils/walletMessages'
 import { getStoredUserProfileJSON } from '../utils/userProfileStorage'
 import SafeHtml from '../components/SafeHtml'
 /**
@@ -1019,35 +1020,9 @@ const GroupChatDetail = () => {
           )
           
           if (pendingTransfer) {
-            const transferAmount = (pendingTransfer as any).transfer?.amount || 0
-            const fromName = pendingTransfer.userName || '未知'
-            
-            // 🔥 从数据库重新读取完整消息列表，确保不丢失系统消息
-            const allMessages = groupChatManager.getMessages(id)
-            
-            // 更新转账状态为已接收
-            const updatedMessages = allMessages.map(msg => 
-              msg.id === pendingTransfer.id
-                ? { ...msg, transfer: { ...(msg as any).transfer, status: 'received' } }
-                : msg
-            )
-            
-            // 添加系统提示消息（显示谁给谁转账）
-            const systemMsg = groupChatManager.addMessage(id, {
-              userId: 'system',
-              userName: '系统',
-              userAvatar: '',
-              content: `${member.name}已接收${fromName}的转账 ￥${transferAmount.toFixed(2)}`,
-              type: 'system'
-            })
-            updatedMessages.push(systemMsg)
-            
-            // 更新数据库和本地数组
-            groupChatManager.replaceAllMessages(id, updatedMessages as any)
-            currentMessages.length = 0
-            currentMessages.push(...updatedMessages)
-            
-            console.log(`✅ [转账] ${member.name} 已接收转账`)
+            const updatedMessages = await settleTransfer({ kind: 'group', chatId: id }, pendingTransfer.id, 'receive', { id: member.id, name: member.name })
+            currentMessages.splice(0, currentMessages.length, ...updatedMessages)
+            setMessages([...updatedMessages])
           }
           
           // 从内容中移除指令部分
@@ -1067,35 +1042,9 @@ const GroupChatDetail = () => {
           )
           
           if (pendingTransfer) {
-            const transferAmount = (pendingTransfer as any).transfer?.amount || 0
-            const fromName = pendingTransfer.userName || '未知'
-            
-            // 🔥 从数据库重新读取完整消息列表，确保不丢失系统消息
-            const allMessages = groupChatManager.getMessages(id)
-            
-            // 更新转账状态为已过期（退还）
-            const updatedMessages = allMessages.map(msg => 
-              msg.id === pendingTransfer.id
-                ? { ...msg, transfer: { ...(msg as any).transfer, status: 'refunded' } }
-                : msg
-            )
-            
-            // 添加系统提示消息（显示谁给谁转账）
-            const systemMsg = groupChatManager.addMessage(id, {
-              userId: 'system',
-              userName: '系统',
-              userAvatar: '',
-              content: `${member.name}已退还${fromName}的转账 ￥${transferAmount.toFixed(2)}`,
-              type: 'system'
-            })
-            updatedMessages.push(systemMsg)
-            
-            // 更新数据库和本地数组
-            groupChatManager.replaceAllMessages(id, updatedMessages as any)
-            currentMessages.length = 0
-            currentMessages.push(...updatedMessages)
-            
-            console.log(`✅ [转账] ${member.name} 已退还转账`)
+            const updatedMessages = await settleTransfer({ kind: 'group', chatId: id }, pendingTransfer.id, 'reject', { id: member.id, name: member.name })
+            currentMessages.splice(0, currentMessages.length, ...updatedMessages)
+            setMessages([...updatedMessages])
           }
           
           // 从内容中移除指令部分
@@ -1116,70 +1065,9 @@ const GroupChatDetail = () => {
           )
           
           if (availableRedPacket) {
-            const redPacket = (availableRedPacket as any).redPacket
-            
-            // 计算领取金额（手气红包算法）
-            let amount = 0
-            if (redPacket.remainingCount === 1) {
-              amount = Math.round(redPacket.remaining * 100) / 100
-            } else {
-              const max = (redPacket.remaining / redPacket.remainingCount) * 2
-              amount = Math.round(Math.random() * max * 100) / 100
-              if (amount < 0.01) amount = 0.01
-            }
-            
-            // 🔥 从数据库重新读取完整消息列表，确保不丢失系统消息
-            const allMessages = groupChatManager.getMessages(id)
-            
-            // 更新红包状态
-            const memberAvatar = getMemberAvatar(member.id)
-            console.log(`🖼️ [红包] 获取${member.name}的头像:`, memberAvatar ? '✅ 有头像' : '❌ 无头像')
-            
-            const updatedRedPacket = {
-              ...redPacket,
-              remaining: Math.round((redPacket.remaining - amount) * 100) / 100,
-              remainingCount: redPacket.remainingCount - 1,
-              received: [
-                ...redPacket.received,
-                {
-                  userId: member.id,
-                  userName: member.name,
-                  userAvatar: memberAvatar,
-                  amount,
-                  timestamp: Date.now()
-                }
-              ]
-            }
-            
-            console.log(`💾 [红包] 领取记录:`, {
-              userId: member.id,
-              userName: member.name,
-              userAvatar: memberAvatar,
-              amount: amount.toFixed(2)
-            })
-            
-            const updatedMessages = allMessages.map(msg => 
-              msg.id === availableRedPacket.id
-                ? { ...msg, redPacket: updatedRedPacket }
-                : msg
-            )
-            
-            // 添加系统提示消息（显示金额）
-            const systemMsg = groupChatManager.addMessage(id, {
-              userId: 'system',
-              userName: '系统',
-              userAvatar: '',
-              content: `${member.name}领取了你的红包 ￥${amount.toFixed(2)}`,
-              type: 'system'
-            })
-            updatedMessages.push(systemMsg)
-            
-            // 更新数据库和本地数组
-            groupChatManager.replaceAllMessages(id, updatedMessages as any)
-            currentMessages.length = 0
-            currentMessages.push(...updatedMessages)
-            
-            console.log(`✅ [红包] ${member.name} 已领取红包 ¥${amount.toFixed(2)}`)
+            const updatedMessages = await claimGroupPacket(id, availableRedPacket.id, { id: member.id, name: member.name, avatar: getMemberAvatar(member.id) })
+            currentMessages.splice(0, currentMessages.length, ...updatedMessages)
+            setMessages([...updatedMessages])
           }
           
           // 从内容中移除指令部分

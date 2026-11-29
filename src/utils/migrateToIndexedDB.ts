@@ -124,29 +124,9 @@ async function migrateMessages(): Promise<number> {
  * 迁移钱包数据
  */
 async function migrateWalletData(): Promise<void> {
-  const walletData: { key: string; value: any }[] = []
+  const { getBalance } = await import('./walletUtils')
+  await getBalance()
 
-  // 余额
-  const balance = localStorage.getItem('wallet_balance')
-  if (balance) {
-    walletData.push({ key: 'balance', value: balance })
-  }
-
-  // 交易记录
-  const transactions = localStorage.getItem('wallet_transactions')
-  if (transactions) {
-    walletData.push({ key: 'transactions', value: JSON.parse(transactions) })
-  }
-
-  // 亲密付关系
-  const intimatePay = localStorage.getItem('intimate_pay_relations')
-  if (intimatePay) {
-    walletData.push({ key: 'intimate_pay_relations', value: JSON.parse(intimatePay) })
-  }
-
-  if (walletData.length > 0) {
-    await IDB.setItems(IDB.STORES.WALLET, walletData)
-  }
 }
 
 /**
