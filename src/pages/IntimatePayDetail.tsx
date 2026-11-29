@@ -5,7 +5,7 @@
 import { useNavigate, useParams } from 'react-router-dom'
 import { useState, useEffect } from 'react'
 import StatusBar from '../components/StatusBar'
-import { getIntimatePayRelation, deleteIntimatePayRelation, updateIntimatePayLimit, getTransactions, IntimatePayRelation } from '../utils/walletUtils'
+import { getIntimatePayRelationsAsync, deleteIntimatePayRelation, updateIntimatePayLimit, getTransactions, IntimatePayRelation } from '../utils/walletUtils'
 
 const IntimatePayDetail = () => {
   const navigate = useNavigate()
@@ -18,9 +18,8 @@ const IntimatePayDetail = () => {
   useEffect(() => {
     if (!characterId) return
     
-    const loadRelation = () => {
-      const rel = getIntimatePayRelation(characterId)
-      setRelation(rel)
+    const loadRelation = async () => {
+      try { setRelation((await getIntimatePayRelationsAsync()).find(r => r.characterId === characterId) || null) } catch { alert('亲密付加载失败') }
     }
     
     loadRelation()
@@ -39,7 +38,7 @@ const IntimatePayDetail = () => {
   }, [characterId])
 
   // 关闭亲密付
-  const handleClose = () => {
+  const handleClose = async () => {
     if (!characterId || !relation) return
     
     const confirmed = window.confirm(
@@ -47,16 +46,18 @@ const IntimatePayDetail = () => {
     )
     
     if (confirmed) {
-      const success = deleteIntimatePayRelation(characterId, relation.type)
+      try {
+      const success = await deleteIntimatePayRelation(characterId, relation.type)
       if (success) {
         alert('已关闭亲密付')
         navigate('/wallet/cards')
       }
+      } catch { alert('关闭失败，原数据未更改') }
     }
   }
 
   // 修改额度
-  const handleUpdateLimit = () => {
+  const handleUpdateLimit = async () => {
     if (!characterId || !relation) return
     
     const limit = parseFloat(newLimit)
@@ -70,20 +71,25 @@ const IntimatePayDetail = () => {
       return
     }
     
-    const success = updateIntimatePayLimit(characterId, limit)
+    try {
+    const success = await updateIntimatePayLimit(characterId, limit)
     if (success) {
       alert('额度修改成功')
       setShowEditLimit(false)
       setNewLimit('')
       setRelation(prev => prev ? { ...prev, monthlyLimit: limit } : null)
     }
+    } catch { alert('额度保存失败，原数据未更改') }
   }
+
+  const [transactions, setTransactions] = useState<Awaited<ReturnType<typeof getTransactions>>>([])
+  useEffect(() => { getTransactions().then(setTransactions).catch(() => alert('流水加载失败')) }, [])
 
   // 获取相关交易记录
   const getRelatedTransactions = () => {
     if (!relation) return []
     
-    const allTransactions = getTransactions()
+    const allTransactions = transactions
     return allTransactions.filter(t => 
       t.characterName === relation.characterName &&
       t.type === 'intimate_pay'

@@ -13,7 +13,7 @@ const retryWrites = new Map<string, Array<(current: Message[]) => Message[]>>()
 const revisions = new Map<string, number>()
 let cacheGeneration = 0
 
-function getAccountChatKey(chatId: string): string {
+export function getAccountChatKey(chatId: string): string {
   const accountId = getCurrentAccountId()
   return accountId === 'main' ? chatId : `${chatId}_${accountId}`
 }
@@ -213,5 +213,14 @@ export function forgetCharacterMessages(characterId: string): void {
   cacheGeneration++
   for (const key of messageCache.keys()) if (key === characterId || key.startsWith(`${characterId}_`)) {
     messageCache.delete(key); loaded.delete(key); loading.delete(key); retryWrites.delete(key)
+  }
+}
+
+export function acceptCommittedMessages(chatId: string, key: string, messages: Message[]): void {
+  messageCache.set(key, mergeMessages(messageCache.get(key) || [], messages))
+  loaded.add(key)
+  if (getAccountChatKey(chatId) === key) {
+    window.dispatchEvent(new CustomEvent('chat-message-saved', { detail: { chatId } }))
+    for (const message of messages.slice(-1)) window.dispatchEvent(new CustomEvent('new-message', { detail: { chatId, message } }))
   }
 }

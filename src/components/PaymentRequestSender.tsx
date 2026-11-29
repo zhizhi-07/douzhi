@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useState, useRef } from 'react'
 
 interface PaymentRequestSenderProps {
   onClose: () => void
-  onSend: (itemName: string, amount: number, note: string, paymentMethod: 'ai' | 'self' | 'intimate') => void
+  onSend: (itemName: string, amount: number, note: string, paymentMethod: 'ai' | 'self' | 'intimate') => void | boolean | Promise<void | boolean>
   characterName: string
   hasIntimatePay: boolean  // 是否有可用的亲密付
 }
@@ -11,12 +11,15 @@ interface PaymentRequestSenderProps {
  * 代付发送弹窗组件
  */
 const PaymentRequestSender = ({ onClose, onSend, characterName, hasIntimatePay }: PaymentRequestSenderProps) => {
+  const sendingRef = useRef(false)
+  const [sending, setSending] = useState(false)
   const [itemName, setItemName] = useState('')
   const [amount, setAmount] = useState('')
   const [note, setNote] = useState('')
   const [paymentMethod, setPaymentMethod] = useState<'ai' | 'self' | 'intimate'>('ai')
 
-  const handleSend = () => {
+  const handleSend = async () => {
+    if (sendingRef.current) return
     if (!itemName.trim()) {
       alert('请输入商品名称')
       return
@@ -33,8 +36,9 @@ const PaymentRequestSender = ({ onClose, onSend, characterName, hasIntimatePay }
       return
     }
 
-    onSend(itemName.trim(), amountNum, note.trim(), paymentMethod)
-    onClose()
+    sendingRef.current = true; setSending(true)
+    try { if (await onSend(itemName.trim(), amountNum, note.trim(), paymentMethod) !== false) onClose() }
+    finally { sendingRef.current = false; setSending(false) }
   }
 
   return (
@@ -199,6 +203,7 @@ const PaymentRequestSender = ({ onClose, onSend, characterName, hasIntimatePay }
           </button>
           <button
             onClick={handleSend}
+            disabled={sending}
             className="flex-1 py-3 px-4 bg-gradient-to-r from-orange-400 to-yellow-500 text-white rounded-xl font-medium hover:from-orange-500 hover:to-yellow-600 active:scale-95 transition-all shadow-md"
           >
             发起代付

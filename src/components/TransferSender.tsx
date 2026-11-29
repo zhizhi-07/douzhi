@@ -2,19 +2,21 @@
  * 转账发送组件（简化版）
  */
 
-import { useState, useEffect } from 'react'
-import { getIntimatePayRelations, type IntimatePayRelation } from '../utils/walletUtils'
+import { useState, useEffect, useRef } from 'react'
+import { getIntimatePayRelationsAsync, type IntimatePayRelation } from '../utils/walletUtils'
 import { getImage } from '../utils/unifiedStorage'
 
 interface TransferSenderProps {
   show: boolean
   onClose: () => void
-  onSend: (amount: number, message: string, useIntimatePay?: boolean, intimatePayCharacterName?: string) => void
+  onSend: (amount: number, message: string, useIntimatePay?: boolean, intimatePayCharacterName?: string) => void | boolean | Promise<void | boolean>
   characterId?: string
   characterName?: string
 }
 
 const TransferSender = ({ show, onClose, onSend, characterId, characterName }: TransferSenderProps) => {
+  const sendingRef = useRef(false)
+  const [sending, setSending] = useState(false)
   const [amount, setAmount] = useState('')
   const [message, setMessage] = useState('')
   const [useIntimatePay, setUseIntimatePay] = useState(false)
@@ -39,14 +41,12 @@ const TransferSender = ({ show, onClose, onSend, characterId, characterName }: T
       setUseIntimatePay(false)
       
       // 检查所有可用的亲密付（任何人给用户开通的）
-      const relations = getIntimatePayRelations()
-      const availableRelations = relations.filter(r => 
-        r.type === 'character_to_user' && 
-        r.monthlyLimit - r.usedAmount > 0
-      )
-      
-      setAvailableIntimatePayList(availableRelations)
+      let active = true
+      getIntimatePayRelationsAsync().then(relations => {
+        if (active) setAvailableIntimatePayList(relations.filter(r => r.type === 'character_to_user' && r.monthlyLimit - r.usedAmount > 0))
+      }).catch(() => { if (active) alert('亲密付加载失败') })
       setSelectedIntimatePayIndex(0)
+      return () => { active = false }
     }
   }, [show])
 
@@ -62,7 +62,8 @@ const TransferSender = ({ show, onClose, onSend, characterId, characterName }: T
     setAmount(value)
   }
 
-  const handleSend = () => {
+  const handleSend = async () => {
+    if (sendingRef.current) return
     const amountNum = parseFloat(amount)
     
     if (!amountNum || amountNum <= 0) {
@@ -72,17 +73,21 @@ const TransferSender = ({ show, onClose, onSend, characterId, characterName }: T
     
     const finalMessage = message.trim()
     const selectedIntimatePay = useIntimatePay && availableIntimatePayList[selectedIntimatePayIndex]
-    onSend(
+    sendingRef.current = true; setSending(true)
+    try {
+    const result = await onSend(
       amountNum, 
       finalMessage, 
       useIntimatePay, 
       selectedIntimatePay ? selectedIntimatePay.characterName : undefined
     )
     
+    if (result === false) return
     // 重置表单
     setAmount('')
     setMessage('')
     setUseIntimatePay(false)
+    } finally { sendingRef.current = false; setSending(false) }
   }
 
   const handleClose = () => {
@@ -191,6 +196,7 @@ const TransferSender = ({ show, onClose, onSend, characterId, characterName }: T
               className="flex-1 px-6 py-3 glass-card rounded-full font-medium transition-all"
               style={{ backgroundColor: 'var(--global-button-color)', color: 'white' }}
               onClick={handleSend}
+              disabled={sending}
             >
               转账
             </button>

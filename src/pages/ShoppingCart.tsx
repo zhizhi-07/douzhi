@@ -4,7 +4,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import StatusBar from '../components/StatusBar'
 import { addMessage } from '../utils/simpleMessageManager'
 import { generateAutoLogistics } from '../services/autoLogistics'
-import { getBalance, setBalance, addTransaction, getIntimatePayRelations, type IntimatePayRelation } from '../utils/walletUtils'
+import { getBalance, changeWallet, useIntimatePay, getIntimatePayRelationsAsync, type IntimatePayRelation } from '../utils/walletUtils'
 import type { Message } from '../types/chat'
 
 interface CartItem {
@@ -37,15 +37,10 @@ const ShoppingCart = () => {
   // 加载零钱余额和所有亲密付关系
   useEffect(() => {
     // 加载零钱余额
-    setWalletBalance(getBalance())
+    getBalance().then(setWalletBalance).catch(() => alert('钱包加载失败'))
     
     // 加载所有亲密付关系（AI给用户开通的）
-    const relations = getIntimatePayRelations()
-    const availableIntimatePays = relations.filter(r => 
-      r.type === 'character_to_user' && 
-      (r.monthlyLimit - r.usedAmount) > 0
-    )
-    setAllIntimatePays(availableIntimatePays)
+    getIntimatePayRelationsAsync().then(relations => setAllIntimatePays(relations.filter(r => r.type === 'character_to_user' && r.monthlyLimit - r.usedAmount > 0))).catch(() => alert('亲密付加载失败'))
   }, [])
 
   // 保存购物车到localStorage
@@ -148,7 +143,7 @@ ${selectedCartItems.map(item => `- ${item.name} x${item.quantity} (¥${item.pric
   }
 
   // 使用零钱支付
-  const handleUseWallet = () => {
+  const handleUseWallet = async () => {
     const totalAmount = calculateTotal()
 
     if (walletBalance < totalAmount) {
@@ -158,17 +153,10 @@ ${selectedCartItems.map(item => `- ${item.name} x${item.quantity} (¥${item.pric
 
     const selectedCartItems = cartItems.filter(item => selectedItems.has(item.id))
 
-    // 扣除零钱余额
-    const newBalance = walletBalance - totalAmount
-    setBalance(newBalance)
-    setWalletBalance(newBalance)
-
-    // 记录交易
-    addTransaction({
-      type: 'intimate_pay', // 复用类型
-      amount: totalAmount.toFixed(2),
-      description: `购物消费 - ${selectedCartItems.map(i => i.name).join('、')}`
-    })
+    try {
+      await changeWallet(-totalAmount, { type: 'intimate_pay', description: `购物消费 - ${selectedCartItems.map(i => i.name).join('、')}` })
+      setWalletBalance(await getBalance())
+    } catch (error) { alert(`支付失败：${error instanceof Error ? error.message : '请重试'}`); return }
 
     // 发送购买成功消息
     const successMessage: Message = {
@@ -220,7 +208,7 @@ ${selectedCartItems.map(item => `- ${item.name} x${item.quantity} (¥${item.pric
   }
 
   // 使用亲密付购买（自己买或送礼物）
-  const handleUseIntimatePay = (intimatePay: IntimatePayRelation, isGift: boolean) => {
+  const handleUseIntimatePay = async (intimatePay: IntimatePayRelation, isGift: boolean) => {
     const totalAmount = calculateTotal()
     const remaining = intimatePay.monthlyLimit - intimatePay.usedAmount
 
@@ -234,17 +222,7 @@ ${selectedCartItems.map(item => `- ${item.name} x${item.quantity} (¥${item.pric
     const userName = userInfo.nickname || '用户'
     const currentCharacterName = getCurrentCharacterName()
 
-    // 更新亲密付已使用额度（通过IndexedDB）
-    import('../utils/walletUtils').then(({ getIntimatePayRelations: getRelations }) => {
-      const relations = getRelations()
-      const idx = relations.findIndex(r => r.characterId === intimatePay.characterId && r.type === 'character_to_user')
-      if (idx !== -1) {
-        relations[idx].usedAmount += totalAmount
-        import('../utils/indexedDBManager').then(({ setItem, STORES }) => {
-          setItem(STORES.WALLET, 'intimate_pay_relations', relations)
-        })
-      }
-    })
+    if (!await useIntimatePay(intimatePay.characterName, totalAmount)) { alert('亲密付额度不足或保存失败'); return }
 
     // 更新本地状态
     setAllIntimatePays(prev => prev.map(r => 

@@ -5,7 +5,7 @@
 import { useNavigate } from 'react-router-dom'
 import { useState, useEffect } from 'react'
 import StatusBar from '../components/StatusBar'
-import { getIntimatePayRelations, IntimatePayRelation } from '../utils/walletUtils'
+import { getIntimatePayRelationsAsync, IntimatePayRelation } from '../utils/walletUtils'
 
 const WalletCards = () => {
   const navigate = useNavigate()
@@ -13,8 +13,8 @@ const WalletCards = () => {
 
   // 加载亲密付关系
   useEffect(() => {
-    const loadRelations = () => {
-      setRelations(getIntimatePayRelations())
+    const loadRelations = async () => {
+      try { setRelations(await getIntimatePayRelationsAsync()) } catch { alert('卡包加载失败') }
     }
     
     loadRelations()

@@ -6,6 +6,7 @@ import { getStoredUserProfileJSON } from '../../../utils/userProfileStorage'
 
 import { useState, useCallback } from 'react'
 import { groupChatManager, type GroupMessage } from '../../../utils/groupChatManager'
+import { claimGroupPacket, settleTransfer } from '../../../utils/walletMessages'
 import { getUserInfo } from '../../../utils/userUtils'
 
 // 获取成员头像
@@ -27,12 +28,12 @@ export const useGroupRedPacket = (
   scrollToBottom: () => void
 ) => {
   // 红包弹窗状态
-  const [openRedPacketId, setOpenRedPacketId] = useState<number | null>(null)
+  const [openRedPacketId, setOpenRedPacketId] = useState<string | number | null>(null)
   const [showRedPacketDetail, setShowRedPacketDetail] = useState(false)
   const [detailRedPacketId, setDetailRedPacketId] = useState<string | null>(null)
 
   // 打开红包（抢红包）- 显示拆红包弹窗
-  const handleOpenRedPacket = useCallback((messageId: number) => {
+  const handleOpenRedPacket = useCallback((messageId: string | number) => {
     if (!groupId) return
     
     const messages = groupChatManager.getMessages(groupId)
@@ -62,179 +63,33 @@ export const useGroupRedPacket = (
     setOpenRedPacketId(messageId)
   }, [groupId])
 
-  // 确认拆开红包
-  const handleConfirmOpenRedPacket = useCallback(() => {
+  const handleConfirmOpenRedPacket = useCallback(async () => {
     if (!groupId || !openRedPacketId) return
-
-    const messageId = openRedPacketId
-    const messages = groupChatManager.getMessages(groupId)
-    const redPacketMsg = messages.find(m => m.id === messageId.toString() || m.id === `msg_${messageId}`)
-    
-    if (!redPacketMsg || !redPacketMsg.redPacket) {
+    const id = String(openRedPacketId)
+    const target = groupChatManager.getMessages(groupId).find(m => m.id === id || m.id === `msg_${id}`)
+    if (!target) return
+    try {
+      const user = getUserInfo()
+      const messages = await claimGroupPacket(groupId, target.id, { id: 'user', name: user.nickname || user.realName || '用户', avatar: getMemberAvatar('user') })
+      setMessages(messages)
       setOpenRedPacketId(null)
-      return
-    }
-    
-    const { redPacket } = redPacketMsg
-    
-    // 计算领取金额（简单的二倍均值算法）
-    let amount = 0
-    if (redPacket.remainingCount === 1) {
-      amount = Math.round(redPacket.remaining * 100) / 100
-    } else {
-      const max = (redPacket.remaining / redPacket.remainingCount) * 2
-      amount = Math.round(Math.random() * max * 100) / 100
-      if (amount < 0.01) amount = 0.01
-    }
-    
-    // 更新红包状态
-    const userInfo = getUserInfo()
-    const userAvatar = getMemberAvatar('user')
-    const userName = userInfo.nickname || userInfo.realName || '用户'
-    
-    const updatedRedPacket = {
-      ...redPacket,
-      remaining: Math.round((redPacket.remaining - amount) * 100) / 100,
-      remainingCount: redPacket.remainingCount - 1,
-      received: [
-        ...redPacket.received,
-        {
-          userId: 'user',
-          userName: userName,
-          userAvatar: userAvatar,
-          amount,
-          timestamp: Date.now()
-        }
-      ]
-    }
-    
-    const updatedMessages = messages.map(msg => 
-      msg.id === redPacketMsg.id
-        ? { ...msg, redPacket: updatedRedPacket }
-        : msg
-    )
-    
-    // 添加系统提示
-    const systemMsg = groupChatManager.addMessage(groupId, {
-      userId: 'system',
-      userName: '系统',
-      userAvatar: '',
-      content: `${userName}领取了${redPacketMsg.userName}的红包 ￥${amount.toFixed(2)}`,
-      type: 'system'
-    })
-    updatedMessages.push(systemMsg)
-    
-    // 保存更新
-    groupChatManager.replaceAllMessages(groupId, updatedMessages)
-    setMessages([...updatedMessages])
-    
-    // 关闭拆红包弹窗，打开详情页
-    setOpenRedPacketId(null)
-    setTimeout(() => {
-      setDetailRedPacketId(redPacketMsg.id)
+      setDetailRedPacketId(target.id)
       setShowRedPacketDetail(true)
-    }, 300)
+    } catch (error) { alert(`领取失败：${error instanceof Error ? error.message : '请重试'}`) }
   }, [groupId, openRedPacketId, setMessages])
 
-  // 接收转账
-  const handleReceiveTransfer = useCallback((messageId: string | number) => {
+  const settle = useCallback(async (messageId: string | number, action: 'receive' | 'reject') => {
     if (!groupId) return
-    
-    const allMessages = groupChatManager.getMessages(groupId)
-    // 🔥 使用字符串比较，避免大数字ID精度丢失
-    const idStr = String(messageId)
-    const transferMsg = allMessages.find(m => 
-      m.id === idStr || 
-      m.id === `msg_${idStr}` ||
-      m.id.includes(idStr)
-    )
-    
-    if (!transferMsg || (transferMsg as any).messageType !== 'transfer') return
-    
-    const transfer = (transferMsg as any).transfer
-    if (!transfer || transfer.status !== 'pending') return
-    
-    // 检查是否是发给用户的
-    if (transfer.toUserId !== 'user') {
-      alert('这不是发给你的转账')
-      return
-    }
-    
-    const fromName = transferMsg.userName || '未知'
-    const amount = transfer.amount || 0
-    
-    // 更新转账状态
-    const updatedMessages = allMessages.map(msg => 
-      msg.id === transferMsg.id
-        ? { ...msg, transfer: { ...transfer, status: 'received' } }
-        : msg
-    )
-    
-    // 添加系统消息
-    const userInfo = getUserInfo()
-    const systemMsg = groupChatManager.addMessage(groupId, {
-      userId: 'system',
-      userName: '系统',
-      userAvatar: '',
-      content: `${userInfo.realName}已接收${fromName}的转账 ￥${amount.toFixed(2)}`,
-      type: 'system'
-    })
-    updatedMessages.push(systemMsg)
-    
-    groupChatManager.replaceAllMessages(groupId, updatedMessages as any)
-    setMessages([...updatedMessages])
-    // 🔥 不再强制滚动，让虚拟列表自动处理
+    const id = String(messageId)
+    const target = groupChatManager.getMessages(groupId).find(m => m.id === id || m.id === `msg_${id}`)
+    if (!target) return
+    try {
+      const user = getUserInfo()
+      setMessages(await settleTransfer({ kind: 'group', chatId: groupId }, target.id, action, { id: 'user', name: user.nickname || user.realName || '用户' }, target.userName))
+    } catch (error) { alert(`操作失败：${error instanceof Error ? error.message : '请重试'}`) }
   }, [groupId, setMessages])
-
-  // 退还转账
-  const handleRejectTransfer = useCallback((messageId: string | number) => {
-    if (!groupId) return
-    
-    const allMessages = groupChatManager.getMessages(groupId)
-    // 🔥 使用字符串比较，避免大数字ID精度丢失
-    const idStr = String(messageId)
-    const transferMsg = allMessages.find(m => 
-      m.id === idStr || 
-      m.id === `msg_${idStr}` ||
-      m.id.includes(idStr)
-    )
-    
-    if (!transferMsg || (transferMsg as any).messageType !== 'transfer') return
-    
-    const transfer = (transferMsg as any).transfer
-    if (!transfer || transfer.status !== 'pending') return
-    
-    // 检查是否是发给用户的
-    if (transfer.toUserId !== 'user') {
-      alert('这不是发给你的转账')
-      return
-    }
-    
-    const fromName = transferMsg.userName || '未知'
-    const amount = transfer.amount || 0
-    
-    // 更新转账状态
-    const updatedMessages = allMessages.map(msg => 
-      msg.id === transferMsg.id
-        ? { ...msg, transfer: { ...transfer, status: 'refunded' } }
-        : msg
-    )
-    
-    // 添加系统消息
-    const userInfo = getUserInfo()
-    const systemMsg = groupChatManager.addMessage(groupId, {
-      userId: 'system',
-      userName: '系统',
-      userAvatar: '',
-      content: `${userInfo.realName}已退还${fromName}的转账 ￥${amount.toFixed(2)}`,
-      type: 'system'
-    })
-    updatedMessages.push(systemMsg)
-    
-    groupChatManager.replaceAllMessages(groupId, updatedMessages as any)
-    setMessages([...updatedMessages])
-    // 🔥 不再强制滚动，让虚拟列表自动处理
-  }, [groupId, setMessages])
+  const handleReceiveTransfer = useCallback((id: string | number) => settle(id, 'receive'), [settle])
+  const handleRejectTransfer = useCallback((id: string | number) => settle(id, 'reject'), [settle])
 
   // 关闭红包弹窗
   const closeRedPacketModal = useCallback(() => {

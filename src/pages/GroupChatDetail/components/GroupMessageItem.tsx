@@ -16,7 +16,7 @@ interface GroupMessageItemProps {
   onLongPressMove?: (e: React.TouchEvent | React.MouseEvent) => void
   onLongPressEnd: () => void
   onQuoteMessage: (msg: GroupMessage) => void
-  onOpenRedPacket: (messageId: number) => void
+  onOpenRedPacket: (messageId: string | number) => void
   onReceiveTransfer?: (messageId: number) => void
   onRejectTransfer?: (messageId: number) => void
   renderMessageContent: (content: string) => React.ReactNode
@@ -175,7 +175,7 @@ const GroupMessageItem: React.FC<GroupMessageItemProps> = ({
                 onToggleVoiceText={onToggleVoiceText || (() => {})}
                 playingVoiceId={playingVoiceId || null}
                 showVoiceTextMap={showVoiceTextMap}
-                onOpenRedPacket={onOpenRedPacket}
+                onOpenRedPacket={() => onOpenRedPacket(msg.id)}
               />
             </div>
           ) : msg.type === 'emoji' && msg.emojiUrl ? (

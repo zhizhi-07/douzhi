@@ -44,7 +44,7 @@ function closeDB() {
  * 初始化数据库
  * 🔥 使用单例 Promise，避免并发初始化导致超时
  */
-function initDB(): Promise<IDBDatabase> {
+export function initDB(): Promise<IDBDatabase> {
   // 🔥 如果已有连接且连接有效，直接返回
   if (dbInstance) {
     // 检查连接是否仍然有效

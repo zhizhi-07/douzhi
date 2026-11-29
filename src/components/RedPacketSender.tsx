@@ -2,17 +2,19 @@
  * 红包发送组件
  */
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { X } from 'lucide-react'
 
 interface RedPacketSenderProps {
   show: boolean
   onClose: () => void
-  onSend: (totalAmount: number, count: number, blessing: string) => void
+  onSend: (totalAmount: number, count: number, blessing: string) => void | boolean | Promise<void | boolean>
   maxCount?: number  // 最大红包个数（群聊人数）
 }
 
 const RedPacketSender = ({ show, onClose, onSend, maxCount }: RedPacketSenderProps) => {
+  const sendingRef = useRef(false)
+  const [sending, setSending] = useState(false)
   const [totalAmount, setTotalAmount] = useState('')
   const [count, setCount] = useState('')
   const [blessing, setBlessing] = useState('恭喜发财，大吉大利')
@@ -45,7 +47,8 @@ const RedPacketSender = ({ show, onClose, onSend, maxCount }: RedPacketSenderPro
     setCount(value)
   }
 
-  const handleSend = () => {
+  const handleSend = async () => {
+    if (sendingRef.current) return
     const amount = parseFloat(totalAmount)
     const num = parseInt(count)
     
@@ -70,7 +73,9 @@ const RedPacketSender = ({ show, onClose, onSend, maxCount }: RedPacketSenderPro
       return
     }
     
-    onSend(amount, num, blessing.trim() || '恭喜发财，大吉大利')
+    sendingRef.current = true; setSending(true)
+    try { await onSend(amount, num, blessing.trim() || '恭喜发财，大吉大利') }
+    finally { sendingRef.current = false; setSending(false) }
   }
 
   return (
@@ -155,7 +160,7 @@ const RedPacketSender = ({ show, onClose, onSend, maxCount }: RedPacketSenderPro
           {/* 塞钱按钮 */}
           <button
             onClick={handleSend}
-            disabled={!totalAmount || !count}
+            disabled={sending || !totalAmount || !count}
             className={`w-full py-3.5 rounded-lg font-medium text-white text-base transition-colors ${
               !totalAmount || !count
                 ? 'bg-[#ea5f39]/50 cursor-not-allowed'

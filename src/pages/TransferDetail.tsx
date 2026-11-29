@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
-import { ensureMessagesLoaded, saveMessages } from '../utils/simpleMessageManager'
-import { receiveTransfer } from '../utils/walletUtils'
+import { ensureMessagesLoaded } from '../utils/simpleMessageManager'
+import { settleTransfer } from '../utils/walletMessages'
+import { getAccountChatKey } from '../utils/simpleMessageManager'
 import { getUserInfo } from '../utils/userUtils'
 import type { Message } from '../types/chat'
 
@@ -46,122 +47,17 @@ export default function TransferDetail() {
   const isReceived = status === 'received'
   const isExpired = status === 'expired'
 
-  // 处理收款
-  const handleReceive = async () => {
+  const settle = async (action: 'receive' | 'reject') => {
     if (!chatId || !message) return
-    
-    // 获取用户真实名字
-    const userInfo = getUserInfo()
-    const userName = userInfo.nickname || userInfo.realName
-
+    const key = getAccountChatKey(chatId)
     try {
-      const messages = await ensureMessagesLoaded(chatId)
-      
-      // 更新消息状态
-      const updatedMessages = messages.map(msg => {
-        if (msg.id === message.id) {
-          return {
-            ...msg,
-            transfer: {
-              ...msg.transfer!,
-              status: 'received' as const
-            },
-            aiReadableContent: `[${userName}领取了你的转账¥${amount.toFixed(2)}${transferMessage ? `，备注：${transferMessage}` : ''}]`
-          }
-        }
-        return msg
-      })
-
-      // 增加余额
-      receiveTransfer(amount, characterName, transferMessage || '转账')
-
-      // 创建系统消息
-      const systemMsg: Message = {
-        id: Date.now() + Math.random(),
-        type: 'system',
-        content: `已收款 ¥${amount.toFixed(2)}，已存入余额`,
-        time: new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
-        timestamp: Date.now(),
-        messageType: 'system',
-        aiReadableContent: `${userName}领取了转账¥${amount.toFixed(2)}，已存入余额`
-      }
-
-      const finalMessages = [...updatedMessages, systemMsg]
-      
-      // 保存到存储
-      saveMessages(chatId, finalMessages)
-      
-      // 更新本地状态
-      setMessage({
-        ...message,
-        transfer: {
-          ...message.transfer!,
-          status: 'received'
-        }
-      })
-      
-      // 可选：显示成功提示
-      // alert('收款成功')
-    } catch (error) {
-      console.error('收款失败:', error)
-      alert('收款失败，请重试')
-    }
+      const user = getUserInfo()
+      const messages = await settleTransfer({ kind: 'private', chatId }, message.id, action, { id: 'user', name: user.nickname || user.realName || '用户' }, characterName)
+      if (getAccountChatKey(chatId) === key) setMessage(messages.find(m => m.id === message.id) || null)
+    } catch (error) { alert(`操作失败：${error instanceof Error ? error.message : '请重试'}`) }
   }
-
-  // 处理退还
-  const handleReject = async () => {
-    if (!chatId || !message) return
-    
-    const userInfo = getUserInfo()
-    const userName = userInfo.nickname || userInfo.realName
-
-    try {
-      const messages = await ensureMessagesLoaded(chatId)
-      
-      // 更新消息状态
-      const updatedMessages = messages.map(msg => {
-        if (msg.id === message.id) {
-          return {
-            ...msg,
-            transfer: {
-              ...msg.transfer!,
-              status: 'expired' as const
-            },
-            aiReadableContent: `[${userName}退还了你的转账¥${amount.toFixed(2)}${transferMessage ? `，备注：${transferMessage}` : ''}]`
-          }
-        }
-        return msg
-      })
-
-      // 创建系统消息
-      const systemMsg: Message = {
-        id: Date.now() + Math.random(),
-        type: 'system',
-        content: `已退还 ¥${amount.toFixed(2)}`,
-        time: new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
-        timestamp: Date.now(),
-        messageType: 'system',
-        aiReadableContent: `${userName}退还了转账¥${amount.toFixed(2)}`
-      }
-
-      const finalMessages = [...updatedMessages, systemMsg]
-      
-      // 保存到存储
-      saveMessages(chatId, finalMessages)
-      
-      // 更新本地状态
-      setMessage({
-        ...message,
-        transfer: {
-          ...message.transfer!,
-          status: 'expired'
-        }
-      })
-    } catch (error) {
-      console.error('退还失败:', error)
-      alert('操作失败，请重试')
-    }
-  }
+  const handleReceive = () => settle('receive')
+  const handleReject = () => settle('reject')
 
   return (
     <div className="min-h-screen flex flex-col bg-[#ededed]">
