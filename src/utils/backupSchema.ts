@@ -1,3 +1,4 @@
+import { isStyleStorageKey, isStyleRecord } from './styleStorageKeys'
 export interface IndexSchema { name: string; keyPath: string | string[]; unique?: boolean; multiEntry?: boolean }
 export interface StoreSchema { keyPath: string | string[] | null; autoIncrement?: boolean; indexes: IndexSchema[] }
 export interface StoreBackup extends StoreSchema { keys: IDBValidKey[]; values: any[] }
@@ -96,13 +97,16 @@ export function valueAtPath(value: any, path: string | string[]): any {
   return Array.isArray(path) ? path.map(part => valueAtPath(value, part)) : path.split('.').reduce((item, part) => item?.[part], value)
 }
 
-export function normalizeBackup(data: any): { type: 'chat' | 'style'; localStorage: Record<string, string>; databases: Record<string, DatabaseBackup> } {
+export function normalizeBackup(data: any): { type: 'chat' | 'style'; scope?: 'full'; localStorage: Record<string, string>; databases: Record<string, DatabaseBackup> } {
   if (!data || typeof data !== 'object' || Array.isArray(data) || !data.indexedDB || typeof data.indexedDB !== 'object' || Array.isArray(data.indexedDB)) throw new Error('无效备份：缺少数据库数据')
   if (data.type && !['chat', 'style'].includes(data.type)) throw new Error('无法识别的备份类型')
   if (!data.type && !(data.version && data.exportTime)) throw new Error('无法识别的备份格式，现有数据未修改')
+  if (data.scope !== undefined && data.scope !== 'full') throw new Error('不支持的备份范围')
+  if (data.type === 'style' && data.scope === 'full') throw new Error('美化备份不能声明完整数据范围')
   const local: Record<string, string> = {}
   if (data.localStorage !== undefined && (!data.localStorage || typeof data.localStorage !== 'object' || Array.isArray(data.localStorage))) throw new Error('localStorage备份格式错误')
   for (const [key, value] of Object.entries(data.localStorage || {})) {
+    if (data.type === 'style' && !isStyleStorageKey(key)) continue
     if (typeof value !== 'string') throw new Error(`配置 ${key} 不是字符串，未修改现有数据`)
     if (['focus_mode', 'user_info', 'user_accounts', 'apiConfigs', 'apiSettings'].includes(key)) {
       let parsed: any
@@ -122,6 +126,7 @@ export function normalizeBackup(data: any): { type: 'chat' | 'style'; localStora
     // Otherwise stale archives could overwrite the modern role list or restore deleted chats.
     const target = aliases[sourceName]
     const name = target && !Object.prototype.hasOwnProperty.call(data.indexedDB, target) ? target : sourceName
+    if (data.type === 'style' && !STYLE_DATABASES.includes(name)) throw new Error(`美化备份不能包含聊天或身份数据库：${sourceName}`)
     const definition = DATABASE_SCHEMAS[name]
     const version = definition?.version || raw.version || 1
     if (!Number.isSafeInteger(version) || version < 1) throw new Error(`数据库 ${name} 版本无效`)
@@ -161,5 +166,86 @@ export function normalizeBackup(data: any): { type: 'chat' | 'style'; localStora
     }
     for (const [storeName, schema] of Object.entries(definition?.stores || {})) database.stores[storeName] ||= { ...schema, keys: [], values: [] }
   }
-  return { type: data.type || 'chat', localStorage: local, databases }
+  if (data.type === 'style') upgradeLegacyStyles(local, databases)
+  if (data.type === 'style') for (const [name, database] of Object.entries(databases)) databases[name] = selectStyleDatabase(name, database)
+  return { type: data.type || 'chat', ...(data.scope === 'full' ? { scope: 'full' as const } : {}), localStorage: local, databases }
+}
+
+/** AppStorage also holds private data; a theme is not a whole-database snapshot. */
+export function selectStyleDatabase(name: string, database: DatabaseBackup): DatabaseBackup {
+  const stores: Record<string, StoreBackup> = {}
+  for (const [storeName, store] of Object.entries(database.stores)) {
+    if (name === 'AppStorage' && !['images', 'audio', 'settings'].includes(storeName)) {
+      stores[storeName] = { ...store, keys: [], values: [] }
+      continue
+    }
+    const rows = store.keys.map((key, index) => ({ key, value: store.values[index] })).filter(row => isStyleRecord(name, storeName, row.key))
+    stores[storeName] = { ...store, keys: rows.map(row => row.key), values: rows.map(row => row.value) }
+  }
+  return { version: database.version, stores }
+}
+
+// Type-tagged keys avoid collisions between numbers, strings, dates, arrays and binary keys.
+function backupKey(key: IDBValidKey): string {
+  if (typeof key === 'string') return 's' + JSON.stringify(key)
+  if (typeof key === 'number') return 'n' + key
+  if (key instanceof Date) return 'd' + key.getTime()
+  if (Array.isArray(key)) return 'a' + JSON.stringify(key.map(backupKey))
+  const bytes = ArrayBuffer.isView(key) ? new Uint8Array(key.buffer, key.byteOffset, key.byteLength) : new Uint8Array(key as ArrayBuffer)
+  return 'b' + Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
+/** Themes overlay named records; missing records never mean deleting private data or other settings. */
+export function mergeStyleDatabase(current: DatabaseBackup | undefined, incoming: DatabaseBackup): DatabaseBackup {
+  if (!current) return incoming
+  const stores = { ...current.stores }
+  for (const [name, store] of Object.entries(incoming.stores)) {
+    const previous = stores[name]
+    const rows = new Map((previous?.keys || []).map((key, index) => [backupKey(key), { key, value: previous.values[index] }]))
+    store.keys.forEach((key, index) => rows.set(backupKey(key), { key, value: store.values[index] }))
+    stores[name] = { ...(previous || store), keys: [...rows.values()].map(row => row.key), values: [...rows.values()].map(row => row.value) }
+  }
+  return { version: Math.max(current.version, incoming.version), stores }
+}
+
+/** Old theme files used localStorage while current readers use IndexedDB. Bridge only missing incoming records. */
+function upgradeLegacyStyles(local: Record<string, string>, databases: Record<string, DatabaseBackup>): void {
+  const add = (name: string, storeName: string, key: string, value: any) => {
+    const definition = DATABASE_SCHEMAS[name]
+    const database = databases[name] ||= { version: definition.version, stores: Object.fromEntries(Object.entries(definition.stores).map(([store, schema]) => [store, { ...schema, keys: [], values: [] }])) }
+    const store = database.stores[storeName] ||= { ...definition.stores[storeName], keys: [], values: [] }
+    if (store.keys.some(existing => indexedDB.cmp(existing, key) === 0)) return
+    store.keys.push(key); store.values.push(value)
+  }
+  if (local.custom_icons) {
+    const icons = JSON.parse(local.custom_icons)
+    if (!Array.isArray(icons)) throw new Error('旧桌面图标格式错误')
+    for (const icon of icons) {
+      const id = icon.appId === 'wechat' ? 'wechat-app' : icon.appId
+      const value = icon.icon || icon.customIcon
+      if (typeof id === 'string' && typeof value === 'string' && value) add('IconStorage', 'desktop_icons', id, value)
+    }
+  }
+  if (local.ui_custom_icons) {
+    const icons = JSON.parse(local.ui_custom_icons)
+    if (!icons || typeof icons !== 'object' || Array.isArray(icons)) throw new Error('旧界面图标格式错误')
+    for (const [key, value] of Object.entries(icons)) if (typeof value === 'string') add('IconStorage', 'ui_icons', key, value)
+  }
+  for (const name of ['desktop', 'music', 'wechat', 'memo']) {
+    const value = local[`${name}_background`]
+    if (value) add('AppStorage', 'images', `${name}_bg`, value)
+  }
+  const framePrefixes = ['avatar_shape_', 'avatar_size_', 'hide_avatar_', ...['', 'user_', 'ai_'].flatMap(prefix => ['frame', 'frame_image', 'frame_size', 'frame_offset_x', 'frame_offset_y'].map(kind => `${prefix}avatar_${kind}_`))].sort((a, b) => b.length - a.length)
+  const frames = new Map<string, Record<string, string>>()
+  for (const [key, value] of Object.entries(local)) {
+    if (/^(?:user|ai)_(?:bubble_css|bubble_color|text_color)_/.test(key)) add('BubbleStyleDB', 'styles', key, { key, value })
+    if (key.startsWith('offline-bg-')) add('AppStorage', 'images', key, value)
+    const prefix = framePrefixes.find(prefix => key.startsWith(prefix))
+    if (prefix && key.length > prefix.length) {
+      const chat = key.slice(prefix.length)
+      if (!frames.has(chat)) frames.set(chat, {})
+      frames.get(chat)![key] = value
+    }
+  }
+  for (const [chat, settings] of frames) add('AppStorage', 'settings', `avatar_frame_settings_${chat}`, settings)
 }

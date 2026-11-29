@@ -1,3 +1,4 @@
+import { readBubbleValues, saveBubbleValues, cleanBubbleCSS } from '../../utils/bubbleStyleStorage'
 /**
  * 线下模式美化设置
  * 支持：背景设置 + 气泡CSS（与线上模式共享）
@@ -17,6 +18,7 @@ export default function OfflineBeautifySettings({ chatId, onClose }: OfflineBeau
   // 气泡CSS（与线上模式共享）
   const [cssInput, setCSSInput] = useState('')
   const [previewCSS, setPreviewCSS] = useState('')
+  const [loaded, setLoaded] = useState(false)
 
   // 加载已保存的设置
   useEffect(() => {
@@ -24,13 +26,14 @@ export default function OfflineBeautifySettings({ chatId, onClose }: OfflineBeau
     const savedBg = localStorage.getItem(`offline-bg-${chatId}`)
     if (savedBg) setCustomBg(savedBg)
 
-    // 加载气泡CSS（与线上模式共享同一个key）
-    const userCSS = localStorage.getItem(`user_bubble_css_${chatId}`) || ''
-    const aiCSS = localStorage.getItem(`ai_bubble_css_${chatId}`) || ''
-    if (userCSS || aiCSS) {
-      setCSSInput(`${userCSS}\n\n${aiCSS}`.trim())
-      setPreviewCSS(userCSS + '\n' + aiCSS)
-    }
+    let active = true
+    setLoaded(false)
+    void readBubbleValues([`user_bubble_css_${chatId}`, `ai_bubble_css_${chatId}`]).then(values => {
+      if (!active) return
+      const css = `${values[`user_bubble_css_${chatId}`]}\n${values[`ai_bubble_css_${chatId}`]}`.trim()
+      setCSSInput(css); setPreviewCSS(css); setLoaded(true)
+    }).catch(error => { if (active) { console.error(error); alert('气泡样式读取失败，请重试') } })
+    return () => { active = false }
   }, [chatId])
 
   // 上传背景图片
@@ -58,43 +61,20 @@ export default function OfflineBeautifySettings({ chatId, onClose }: OfflineBeau
   }
 
   // 应用气泡CSS
-  const handleApplyCSS = () => {
-    const lines = cssInput.split('\n')
-    let userCSS = ''
-    let aiCSS = ''
-    let currentTarget: 'user' | 'ai' | null = null
-
-    for (const line of lines) {
-      const trimmed = line.trim()
-
-      if (trimmed.startsWith('.message-container.sent') || trimmed.startsWith('.sent')) {
-        currentTarget = 'user'
-      } else if (trimmed.startsWith('.message-container.received') || trimmed.startsWith('.received')) {
-        currentTarget = 'ai'
-      }
-
-      if (currentTarget === 'user') {
-        userCSS += line + '\n'
-      } else if (currentTarget === 'ai') {
-        aiCSS += line + '\n'
-      }
-    }
-
-    // 保存到localStorage（与线上模式共享）
-    localStorage.setItem(`user_bubble_css_${chatId}`, userCSS)
-    localStorage.setItem(`ai_bubble_css_${chatId}`, aiCSS)
-
-    // 更新预览
-    setPreviewCSS(userCSS + '\n' + aiCSS)
-
-    // 触发全局样式更新事件
-    window.dispatchEvent(new Event('bubbleStyleUpdate'))
-
-    alert('✅ 气泡样式已应用！')
+  const handleApplyCSS = async () => {
+    if (!loaded) return
+    const css = cleanBubbleCSS(cssInput)
+    if (!css) { alert('请输入完整CSS样式'); return }
+    try {
+      await saveBubbleValues({ [`user_bubble_css_${chatId}`]: css, [`ai_bubble_css_${chatId}`]: '' })
+      setPreviewCSS(css)
+      alert('✅ 气泡样式已应用！')
+    } catch (error) { console.error(error); alert('气泡保存失败，原样式未更改') }
   }
 
   // 重置气泡CSS
-  const handleResetCSS = () => {
+  const handleResetCSS = async () => {
+    if (!loaded) return
     if (!confirm('确定要重置气泡样式吗？')) return
 
     const userCSS = `.message-container.sent .message-bubble {
@@ -113,14 +93,12 @@ export default function OfflineBeautifySettings({ chatId, onClose }: OfflineBeau
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08) !important;
 }`
 
-    localStorage.setItem(`user_bubble_css_${chatId}`, userCSS)
-    localStorage.setItem(`ai_bubble_css_${chatId}`, aiCSS)
-
-    setCSSInput(`${userCSS}\n\n${aiCSS}`)
-    setPreviewCSS(userCSS + '\n' + aiCSS)
-
-    window.dispatchEvent(new Event('bubbleStyleUpdate'))
-    alert('✅ 已重置为默认样式！')
+    try {
+      await saveBubbleValues({ [`user_bubble_css_${chatId}`]: userCSS, [`ai_bubble_css_${chatId}`]: aiCSS })
+      setCSSInput(`${userCSS}\n\n${aiCSS}`)
+      setPreviewCSS(userCSS + '\n' + aiCSS)
+      alert('✅ 已重置为默认样式！')
+    } catch (error) { console.error(error); alert('重置失败，原样式未更改') }
   }
 
   return (
@@ -201,13 +179,13 @@ export default function OfflineBeautifySettings({ chatId, onClose }: OfflineBeau
 
             <div className="flex gap-2 mt-3">
               <button
-                onClick={handleApplyCSS}
+                onClick={handleApplyCSS} disabled={!loaded}
                 className="flex-1 px-4 py-2.5 bg-slate-700 text-white rounded-xl hover:bg-slate-800 transition-all text-sm font-medium shadow-[0_2px_8px_rgba(71,85,105,0.25)]"
               >
                 应用样式
               </button>
               <button
-                onClick={handleResetCSS}
+                onClick={handleResetCSS} disabled={!loaded}
                 className="px-4 py-2.5 bg-white text-slate-600 rounded-xl transition-all text-sm font-medium shadow-[0_2px_8px_rgba(148,163,184,0.12)] hover:shadow-[0_4px_12px_rgba(148,163,184,0.2)]"
               >
                 重置默认

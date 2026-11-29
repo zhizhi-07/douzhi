@@ -5,56 +5,9 @@
 
 import { useState, useEffect } from 'react'
 
-// IndexedDB存储工具
-const DB_NAME = 'BubbleStyleDB'
-const STORE_NAME = 'styles'
+import { readBubbleValues, saveBubbleValues, cleanBubbleCSS } from '../../utils/bubbleStyleStorage'
 
-const openDB = (): Promise<IDBDatabase> => {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 1)
-    request.onerror = () => reject(request.error)
-    request.onsuccess = () => resolve(request.result)
-    request.onupgradeneeded = (event) => {
-      const db = (event.target as IDBOpenDBRequest).result
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME, { keyPath: 'key' })
-      }
-    }
-  })
-}
-
-const saveToIDB = async (key: string, value: string): Promise<boolean> => {
-  try {
-    const db = await openDB()
-    return new Promise((resolve) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite')
-      const store = tx.objectStore(STORE_NAME)
-      store.put({ key, value })
-      tx.oncomplete = () => { db.close(); resolve(true) }
-      tx.onerror = () => { db.close(); resolve(false) }
-    })
-  } catch {
-    return false
-  }
-}
-
-const getFromIDB = async (key: string): Promise<string> => {
-  try {
-    const db = await openDB()
-    return new Promise((resolve) => {
-      const tx = db.transaction(STORE_NAME, 'readonly')
-      const store = tx.objectStore(STORE_NAME)
-      const request = store.get(key)
-      request.onsuccess = () => {
-        db.close()
-        resolve(request.result?.value || '')
-      }
-      request.onerror = () => { db.close(); resolve('') }
-    })
-  } catch {
-    return ''
-  }
-}
+const getFromIDB = async (key: string) => (await readBubbleValues([key]))[key]
 
 interface BubbleSettingsProps {
   chatId: string
@@ -69,9 +22,12 @@ const BubbleSettings = ({ chatId, onSaved }: BubbleSettingsProps) => {
   const [cssInput, setCSSInput] = useState('')
   const [isExpanded, setIsExpanded] = useState(false)
   const [previewCSS, setPreviewCSS] = useState('')
+  const [loaded, setLoaded] = useState(false)
 
   // 从IndexedDB加载数据
   useEffect(() => {
+    let active = true
+    setLoaded(false)
     const loadData = async () => {
       const [userCSS, aiCSS, uBubble, aBubble, uText, aText] = await Promise.all([
         getFromIDB(`user_bubble_css_${chatId}`),
@@ -82,13 +38,16 @@ const BubbleSettings = ({ chatId, onSaved }: BubbleSettingsProps) => {
         getFromIDB(`ai_text_color_${chatId}`)
       ])
       
-      if (userCSS || aiCSS) setCSSInput(`${userCSS}\n\n${aiCSS}`.trim())
-      if (uBubble) setUserBubbleColor(uBubble)
-      if (aBubble) setAiBubbleColor(aBubble)
-      if (uText) setUserTextColor(uText)
-      if (aText) setAiTextColor(aText)
+      if (!active) return
+      setLoaded(true)
+      setCSSInput(`${userCSS}\n\n${aiCSS}`.trim())
+      setUserBubbleColor(uBubble || '#95EC69')
+      setAiBubbleColor(aBubble || '#FFFFFF')
+      setUserTextColor(uText || '#FFFFFF')
+      setAiTextColor(aText || '#1F2937')
     }
-    loadData()
+    void loadData().catch(error => { if (active) { console.error(error); alert('气泡设置读取失败，请重试；未修改原设置') } })
+    return () => { active = false }
   }, [chatId])
 
   // 应用CSS代码
@@ -98,73 +57,22 @@ const BubbleSettings = ({ chatId, onSaved }: BubbleSettingsProps) => {
       return
     }
     
-    // 清理CSS：移除HTML标签和多余空白
-    let cleanedCSS = cssInput
-      .replace(/<br\s*\/?>/gi, '\n')  // 替换<br/>为换行
-      .replace(/<[^>]+>/g, '')        // 移除所有HTML标签
-      .replace(/&nbsp;/g, ' ')        // 替换&nbsp;
-      .replace(/&lt;/g, '<')          // 替换&lt;
-      .replace(/&gt;/g, '>')          // 替换&gt;
-      .trim()
-    
-    console.log('🎨 清理后的CSS:', cleanedCSS.substring(0, 100))
-    
-    // 🔥 智能合并：如果CSS中没有定义color，则使用颜色选择器的字体颜色作为默认值
-    let finalCSS = cleanedCSS
-    
-    // 检查用户气泡CSS是否包含color属性
-    const userCSSMatch = finalCSS.match(/\.message-container\.sent[^}]+}/gs)
-    const aiCSSMatch = finalCSS.match(/\.message-container\.received[^}]+}/gs)
-    
-    let userCSS = ''
-    let aiCSS = ''
-    
-    if (userCSSMatch) {
-      userCSS = userCSSMatch.join('\n')
-      // 如果CSS中没有定义color，添加颜色选择器的字体颜色
-      if (!userCSS.includes('color:') && !userCSS.includes('color :')) {
-        userCSS = userCSS.replace('}', `  color: ${userTextColor} !important;\n}`)
-      }
-    } else {
-      // 如果没有标准格式，使用整个CSS并添加字体颜色
-      userCSS = finalCSS
-      if (!userCSS.includes('color:') && !userCSS.includes('color :')) {
-        userCSS += `\n.message-container.sent .message-bubble {\n  color: ${userTextColor} !important;\n}`
-      }
-    }
-    
-    if (aiCSSMatch) {
-      aiCSS = aiCSSMatch.join('\n')
-      // 如果CSS中没有定义color，添加颜色选择器的字体颜色
-      if (!aiCSS.includes('color:') && !aiCSS.includes('color :')) {
-        aiCSS = aiCSS.replace('}', `  color: ${aiTextColor} !important;\n}`)
-      }
-    } else {
-      // 如果没有标准格式，使用整个CSS并添加字体颜色
-      aiCSS = finalCSS
-      if (!aiCSS.includes('color:') && !aiCSS.includes('color :')) {
-        aiCSS += `\n.message-container.received .message-bubble {\n  color: ${aiTextColor} !important;\n}`
-      }
-    }
-    
+    if (!loaded) return
+    const userCSS = cleanBubbleCSS(cssInput)
+    const aiCSS = '' // Keep the complete stylesheet, including media rules and keyframes.
+
     // 使用IndexedDB存储
-    const [userSuccess, aiSuccess] = await Promise.all([
-      saveToIDB(`user_bubble_css_${chatId}`, userCSS),
-      saveToIDB(`ai_bubble_css_${chatId}`, aiCSS)
-    ])
-    
-    if (userSuccess && aiSuccess) {
-      setPreviewCSS(userCSS + '\n' + aiCSS)
-      window.dispatchEvent(new Event('bubbleStyleUpdate'))
+    try {
+      await saveBubbleValues({ [`user_bubble_css_${chatId}`]: userCSS, [`ai_bubble_css_${chatId}`]: aiCSS })
+      setPreviewCSS(userCSS)
       onSaved()
       alert('✅ CSS样式已应用！')
-    } else {
-      alert('❌ CSS存储失败')
-    }
+    } catch (error) { console.error(error); alert('❌ CSS保存失败，原样式未更改') }
   }
 
   // 保存颜色选择器设置
   const saveBubbleColors = async () => {
+    if (!loaded) return
     // 生成CSS
     const userCSS = `.message-container.sent .message-bubble {
   background: ${userBubbleColor} !important;
@@ -184,22 +92,15 @@ const BubbleSettings = ({ chatId, onSaved }: BubbleSettingsProps) => {
 }`
     
     // 使用IndexedDB存储
-    const results = await Promise.all([
-      saveToIDB(`user_bubble_color_${chatId}`, userBubbleColor),
-      saveToIDB(`ai_bubble_color_${chatId}`, aiBubbleColor),
-      saveToIDB(`user_text_color_${chatId}`, userTextColor),
-      saveToIDB(`ai_text_color_${chatId}`, aiTextColor),
-      saveToIDB(`user_bubble_css_${chatId}`, userCSS),
-      saveToIDB(`ai_bubble_css_${chatId}`, aiCSS)
-    ])
-    
-    if (results.every(r => r)) {
-      window.dispatchEvent(new Event('bubbleStyleUpdate'))
+    try {
+      await saveBubbleValues({
+        [`user_bubble_color_${chatId}`]: userBubbleColor, [`ai_bubble_color_${chatId}`]: aiBubbleColor,
+        [`user_text_color_${chatId}`]: userTextColor, [`ai_text_color_${chatId}`]: aiTextColor,
+        [`user_bubble_css_${chatId}`]: userCSS, [`ai_bubble_css_${chatId}`]: aiCSS
+      })
       onSaved()
       alert('✅ 颜色设置已应用！')
-    } else {
-      alert('❌ 保存失败')
-    }
+    } catch (error) { console.error(error); alert('❌ 保存失败，原颜色和样式未更改') }
   }
 
   return (
@@ -232,7 +133,7 @@ const BubbleSettings = ({ chatId, onSaved }: BubbleSettingsProps) => {
         <div className="flex items-center justify-between mb-2">
           <div className="text-xs text-gray-500">颜色选择器</div>
           <button
-            onClick={saveBubbleColors}
+            onClick={saveBubbleColors} disabled={!loaded}
             className="px-3 py-1 bg-black hover:bg-gray-800 text-white text-xs rounded-full active:scale-95 transition-all"
           >
             应用颜色
@@ -308,7 +209,7 @@ const BubbleSettings = ({ chatId, onSaved }: BubbleSettingsProps) => {
               加载模板
             </button>
             <button
-              onClick={handleApplyCSS}
+              onClick={handleApplyCSS} disabled={!loaded}
               className="px-3 py-1 bg-black hover:bg-gray-800 text-white text-xs rounded-full active:scale-95 transition-all"
             >
               应用CSS

@@ -1,9 +1,10 @@
+import { getAllDesktopIcons, saveDesktopIcon, deleteDesktopIcon, migrateFromLocalStorage } from '../utils/iconStorage'
 /**
  * 图标设置页面
  * 允许用户自定义应用图标
  */
 
-import { useState, useRef } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import StatusBar from '../components/StatusBar'
 import { page1Apps, page2Apps, dockApps } from '../config/apps'
@@ -42,26 +43,6 @@ const IconCustomizer = () => {
         customIcon: undefined
       }))
       
-      // 检查localStorage中的数据
-      const saved = localStorage.getItem('custom_icons')
-      if (saved) {
-        try {
-          const savedConfigs = JSON.parse(saved)
-          // 检查第一个应用ID是否正确
-          if (savedConfigs[0]?.appId === 'wechat') {
-            // 旧数据，清除
-            console.log('🔧 检测到旧的图标数据，已清除')
-            localStorage.removeItem('custom_icons')
-            return correctApps
-          }
-          // 数据正确，使用保存的数据
-          return savedConfigs
-        } catch (e) {
-          console.error('解析图标数据失败:', e)
-          return correctApps
-        }
-      }
-      
       return correctApps
     } catch (e) {
       console.error('初始化图标配置失败:', e)
@@ -70,6 +51,28 @@ const IconCustomizer = () => {
     }
   })
   
+  const [iconsLoaded, setIconsLoaded] = useState(false)
+  useEffect(() => {
+    let active = true
+    const load = async () => {
+      await migrateFromLocalStorage()
+      const icons = await getAllDesktopIcons()
+      if (!active) return
+      const saved = new Map(icons.map(icon => [icon.appId, icon.icon]))
+      setIconConfigs(previous => previous.map(config => ({ ...config, customIcon: saved.get(config.appId) })))
+      setIconsLoaded(true)
+    }
+    void load().catch(error => { if (active) { console.error(error); alert('图标读取失败，原设置已保留，请重试') } })
+    return () => { active = false }
+  }, [])
+  const persistIcon = async (appId: string, image: string) => {
+    if (!iconsLoaded) return
+    try {
+      await saveDesktopIcon(appId, image)
+      setIconConfigs(previous => previous.map(config => config.appId === appId ? { ...config, customIcon: image } : config))
+    } catch (error) { console.error(error); alert('图标保存失败，原图标未更改') }
+  }
+
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [selectedAppId, setSelectedAppId] = useState<string>('')
   
@@ -90,31 +93,18 @@ const IconCustomizer = () => {
     }
     
     const reader = new FileReader()
-    reader.onload = () => {
+    reader.onload = async () => {
       const base64 = reader.result as string
       
       // 🎬 如果是GIF，直接保存不压缩（保持动画效果）
       if (file.type === 'image/gif') {
-        // 更新图标配置
-        const updatedConfigs = iconConfigs.map(config => 
-          config.appId === appId 
-            ? { ...config, customIcon: base64 }
-            : config
-        )
-        
-        setIconConfigs(updatedConfigs)
-        localStorage.setItem('custom_icons', JSON.stringify(updatedConfigs))
-        
-        // 触发事件通知其他组件
-        window.dispatchEvent(new CustomEvent('iconChanged', { detail: { appId, icon: base64 } }))
-        
-        console.log('✅ GIF图标已更新:', appId)
+        await persistIcon(appId, base64)
         return
       }
       
       // 其他格式：压缩到128x128
       const img = new Image()
-      img.onload = () => {
+      img.onload = async () => {
         const canvas = document.createElement('canvas')
         const size = 128
         canvas.width = size
@@ -134,20 +124,7 @@ const IconCustomizer = () => {
           const quality = file.type === 'image/png' ? 1.0 : 0.8
           const compressedBase64 = canvas.toDataURL(outputType, quality)
           
-          // 更新图标配置
-          const updatedConfigs = iconConfigs.map(config => 
-            config.appId === appId 
-              ? { ...config, customIcon: compressedBase64 }
-              : config
-          )
-          
-          setIconConfigs(updatedConfigs)
-          localStorage.setItem('custom_icons', JSON.stringify(updatedConfigs))
-          
-          // 触发事件通知其他组件
-          window.dispatchEvent(new CustomEvent('iconChanged', { detail: { appId, icon: compressedBase64 } }))
-          
-          console.log('✅ 图标已更新:', appId)
+          await persistIcon(appId, compressedBase64)
         }
       }
       img.src = base64
@@ -159,24 +136,14 @@ const IconCustomizer = () => {
   }
   
   // 恢复默认图标
-  const resetIcon = (appId: string) => {
-    if (confirm('确定要恢复默认图标吗？')) {
-      const updatedConfigs = iconConfigs.map(config => 
-        config.appId === appId 
-          ? { ...config, customIcon: undefined }
-          : config
-      )
-      
-      setIconConfigs(updatedConfigs)
-      localStorage.setItem('custom_icons', JSON.stringify(updatedConfigs))
-      
-      // 触发事件通知其他组件
-      window.dispatchEvent(new CustomEvent('iconChanged', { detail: { appId, icon: null } }))
-      
-      console.log('✅ 图标已恢复默认:', appId)
-    }
+  const resetIcon = async (appId: string) => {
+    if (!iconsLoaded || !confirm('确定要恢复默认图标吗？')) return
+    try {
+      await deleteDesktopIcon(appId)
+      setIconConfigs(previous => previous.map(config => config.appId === appId ? { ...config, customIcon: undefined } : config))
+    } catch (error) { console.error(error); alert('图标重置失败，原设置未更改') }
   }
-  
+
   return (
     <div className="h-full flex flex-col bg-[#f5f7fa]">
       {/* 隐藏的文件输入 */}
@@ -280,6 +247,7 @@ const IconCustomizer = () => {
                 {/* 操作按钮 */}
                 <div className="flex gap-2">
                   <button
+                    disabled={!iconsLoaded}
                     onClick={() => {
                       setSelectedAppId(config.appId)
                       fileInputRef.current?.click()
@@ -290,7 +258,7 @@ const IconCustomizer = () => {
                   </button>
                   {config.customIcon && (
                     <button
-                      onClick={() => resetIcon(config.appId)}
+                      onClick={() => resetIcon(config.appId)} disabled={!iconsLoaded}
                       className="px-3 py-1.5 bg-red-500 text-white rounded-full text-sm font-medium active:opacity-80 transition-opacity"
                     >
                       恢复

@@ -5,83 +5,35 @@
 
 import { useState, useEffect } from 'react'
 
-// IndexedDB工具函数
-const DB_NAME = 'BubbleStyleDB'
-const STORE_NAME = 'styles'
-
-const openDB = (): Promise<IDBDatabase> => {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 1)
-    request.onerror = () => reject(request.error)
-    request.onsuccess = () => resolve(request.result)
-    request.onupgradeneeded = (event) => {
-      const db = (event.target as IDBOpenDBRequest).result
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME, { keyPath: 'key' })
-      }
-    }
-  })
-}
-
-const getFromIDB = async (key: string): Promise<string> => {
-  try {
-    const db = await openDB()
-    return new Promise((resolve) => {
-      const tx = db.transaction(STORE_NAME, 'readonly')
-      const store = tx.objectStore(STORE_NAME)
-      const request = store.get(key)
-      request.onsuccess = () => {
-        db.close()
-        resolve(request.result?.value || '')
-      }
-      request.onerror = () => { db.close(); resolve('') }
-    })
-  } catch {
-    return ''
-  }
-}
+import { readBubbleValues } from '../utils/bubbleStyleStorage'
 
 export const useChatBubbles = (chatId: string | undefined) => {
   const [userBubbleCSS, setUserBubbleCSS] = useState('')
   const [aiBubbleCSS, setAiBubbleCSS] = useState('')
   const [cssLoaded, setCssLoaded] = useState(false)
   
-  // 从IndexedDB加载CSS
-  const loadCSS = async () => {
-    if (!chatId) {
-      setCssLoaded(true)
-      return
-    }
-    const [userCSS, aiCSS] = await Promise.all([
-      getFromIDB(`user_bubble_css_${chatId}`),
-      getFromIDB(`ai_bubble_css_${chatId}`)
-    ])
-    setUserBubbleCSS(userCSS)
-    setAiBubbleCSS(aiCSS)
-    setCssLoaded(true)
-  }
-  
-  // 初始加载
   useEffect(() => {
-    setCssLoaded(false)
-    loadCSS()
-  }, [chatId])
-  
-  // 监听更新事件
-  useEffect(() => {
-    if (!chatId) return
-    
-    const handleStyleUpdate = () => {
-      loadCSS()
+    let generation = 0
+    let active = true
+    const load = async () => {
+      const version = ++generation
+      setCssLoaded(false)
+      if (!chatId) { setUserBubbleCSS(''); setAiBubbleCSS(''); setCssLoaded(true); return }
+      try {
+        const values = await readBubbleValues([`user_bubble_css_${chatId}`, `ai_bubble_css_${chatId}`])
+        if (!active || version !== generation) return
+        setUserBubbleCSS(values[`user_bubble_css_${chatId}`]); setAiBubbleCSS(values[`ai_bubble_css_${chatId}`])
+      } catch (error) {
+        if (active && version === generation) { setUserBubbleCSS(''); setAiBubbleCSS(''); console.error('气泡样式加载失败:', error) }
+      } finally { if (active && version === generation) setCssLoaded(true) }
     }
-    
-    window.addEventListener('bubbleStyleUpdate', handleStyleUpdate)
-    
-    return () => {
-      window.removeEventListener('bubbleStyleUpdate', handleStyleUpdate)
-    }
+    setUserBubbleCSS(''); setAiBubbleCSS('')
+    void load()
+    const refresh = () => { void load() }
+    window.addEventListener('bubbleStyleUpdate', refresh)
+    return () => { active = false; generation++; window.removeEventListener('bubbleStyleUpdate', refresh) }
   }, [chatId])
-  
+
   // 应用CSS到页面
   useEffect(() => {
     const styleId = 'chat-bubble-style'
@@ -102,7 +54,7 @@ export const useChatBubbles = (chatId: string | undefined) => {
     })
     
     return () => {
-      // 组件卸载时不要删除style标签，避免切换页面时样式消失
+      if (styleElement?.textContent === fullCSS) styleElement.remove()
     }
   }, [userBubbleCSS, aiBubbleCSS])
   

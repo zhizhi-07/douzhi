@@ -151,8 +151,9 @@ export const clearIndexedDBStore = async (
  */
 export const saveImage = async (key: string, data: Blob | string) => {
   // 如果是base64字符串，转为Blob（兼容旧代码）
-  if (typeof data === 'string' && data.startsWith('data:')) {
+  if (typeof data === 'string' && /^(data:|blob:)/.test(data)) {
     const res = await fetch(data)
+    if (!res.ok) throw new Error('图片已失效，请重新选择原文件')
     data = await res.blob()
   }
   return saveToIndexedDB('IMAGES', key, data)

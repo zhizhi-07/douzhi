@@ -1,6 +1,6 @@
 import { isStyleStorageKey } from './styleStorageKeys'
 /** Offline maintenance only: no app services, cached connections, AI timers or implicit reloads. */
-import { CORE_CHAT_DATABASES, OWNED_DATABASES, STYLE_DATABASES, encodeBackupValue, normalizeBackup } from './backupSchema'
+import { CORE_CHAT_DATABASES, OWNED_DATABASES, STYLE_DATABASES, encodeBackupValue, normalizeBackup, selectStyleDatabase, mergeStyleDatabase } from './backupSchema'
 import type { DatabaseBackup, StoreBackup } from './backupSchema'
 
 export type ProgressCallback = (stage: string, percent: number) => void
@@ -165,14 +165,16 @@ async function exportData(type: 'chat' | 'style', onProgress?: ProgressCallback)
     if (await hasPendingImport()) throw new Error('有未完成的导入，请先恢复导入前数据，再导出')
     const names = type === 'chat' ? OWNED_DATABASES : STYLE_DATABASES
     const chunks: BlobPart[] = ['{"type":', JSON.stringify(type), ',"version":"3.0","exportTime":', JSON.stringify(new Date().toISOString())]
+    if (type === 'chat') chunks.push(',"scope":"full"')
     chunks.push(',"localStorage":', JSON.stringify(Object.fromEntries(Object.entries(localSnapshot()).filter(([key]) => type === 'chat' ? !isAuthKey(key) : isStyleStorageKey(key)))))
     chunks.push(',"indexedDB":{')
     let count = 0
     for (let index = 0; index < names.length; index++) {
       const name = names[index]
       onProgress?.(`导出 ${name}...`, Math.round(index / names.length * 90))
-      const database = await readDatabase(name)
-      if (!database) continue
+      const snapshot = await readDatabase(name)
+      if (!snapshot) continue
+      const database = type === 'style' ? selectStyleDatabase(name, snapshot) : snapshot
       if (count++) chunks.push(',')
       chunks.push(JSON.stringify(name), ':{"version":', String(database.version), ',"stores":{')
       let storeCount = 0
@@ -214,11 +216,14 @@ export async function importAllData(file: File, onProgress?: ProgressCallback): 
     let raw: unknown
     try { raw = JSON.parse(await file.text()) } catch { throw new Error('备份文件不是有效JSON，现有数据未修改') }
     const plan = normalizeBackup(raw)
-    const targets = [...new Set([...(plan.type === 'chat' ? CORE_CHAT_DATABASES : []), ...Object.keys(plan.databases)])]
+    const targets = [...new Set([...(plan.type === 'chat' ? (plan.scope === 'full' ? OWNED_DATABASES : CORE_CHAT_DATABASES) : []), ...Object.keys(plan.databases)])]
     const before: ImportJournal = { targets, databases: {}, localStorage: localSnapshot() }
     for (const name of targets) {
       const database = await readDatabase(name)
       if (database) before.databases[name] = database
+    }
+    if (plan.type === 'style') {
+      for (const [name, incoming] of Object.entries(plan.databases)) plan.databases[name] = mergeStyleDatabase(before.databases[name], incoming)
     }
     onProgress?.('保存可恢复快照，需要额外存储空间...', 20)
     await saveJournal(before)
@@ -230,7 +235,9 @@ export async function importAllData(file: File, onProgress?: ProgressCallback): 
       }
       if (plan.type === 'chat') {
         const auth = Object.entries(before.localStorage).filter(([key]) => isAuthKey(key))
+        const preservedStyles = plan.scope === 'full' ? [] : Object.entries(before.localStorage).filter(([key]) => isStyleStorageKey(key) && !(key in plan.localStorage))
         localStorage.clear()
+        for (const [key, value] of preservedStyles) localStorage.setItem(key, value)
         for (const [key, value] of Object.entries(plan.localStorage)) if (!isAuthKey(key)) localStorage.setItem(key, value)
         for (const [key, value] of auth) localStorage.setItem(key, value)
         localStorage.setItem('indexeddb_migration_completed', '1.0')

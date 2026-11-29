@@ -127,7 +127,7 @@ const DataManager = () => {
         if (!confirmed) return
       }
       
-      if (!window.confirm('导入会替换备份对应的数据，并先保存恢复快照。请关闭其他豆织标签页；确认已妥善保管原备份后继续。')) return
+      if (!window.confirm('完整备份会替换全部应用数据；美化备份仅合并同名美化设置，不覆盖聊天。导入前会保存恢复快照。请关闭其他豆织标签页；确认已妥善保管原备份后继续。')) return
       try {
         setProgress({ stage: '开始导入...', percent: 5 })
         
@@ -254,7 +254,7 @@ const DataManager = () => {
                 </div>
                 <div className="flex-1">
                   <h3 className="text-base font-medium text-slate-800">导出聊天数据</h3>
-                  <p className="text-xs text-slate-500 mt-0.5 font-light">角色、聊天记录、朋友圈、论坛、配置</p>
+                  <p className="text-xs text-slate-500 mt-0.5 font-light">完整备份：聊天、角色、美化及配置（含隐私，请勿公开）</p>
                 </div>
                 <div className="w-8 h-8 rounded-full bg-white/50 flex items-center justify-center text-slate-400">
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -277,7 +277,7 @@ const DataManager = () => {
                 </div>
                 <div className="flex-1">
                   <h3 className="text-base font-medium text-slate-800">导出美化数据</h3>
-                  <p className="text-xs text-slate-500 mt-0.5 font-light">头像、图标、壁纸、气泡、字体、表情包</p>
+                  <p className="text-xs text-slate-500 mt-0.5 font-light">仅美化：颜色、字体、图标、壁纸、气泡、表情包</p>
                 </div>
                 <div className="w-8 h-8 rounded-full bg-white/50 flex items-center justify-center text-slate-400">
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
