@@ -10,7 +10,7 @@ const initDB = (): Promise<IDBDatabase> => {
     const request = indexedDB.open(DB_NAME, DB_VERSION)
     
     request.onerror = () => reject(request.error)
-    request.onsuccess = () => resolve(request.result)
+    request.onsuccess = () => { request.result.onversionchange = () => request.result.close(); resolve(request.result) }
     
     request.onupgradeneeded = (event) => {
       const db = (event.target as IDBOpenDBRequest).result
@@ -28,30 +28,33 @@ const initDB = (): Promise<IDBDatabase> => {
   })
 }
 
-// 保存UI图标
-export const saveUIIcon = async (iconId: string, imageData: Blob | string): Promise<void> => {
-  const db = await initDB()
-  
-  // 如果是base64字符串，转为Blob（兼容旧代码）
-  let dataToStore = imageData
-  if (typeof imageData === 'string' && imageData.startsWith('data:')) {
-    const res = await fetch(imageData)
-    dataToStore = await res.blob()
-  }
-  
+async function persistIcon(db: IDBDatabase, store: string, change: (target: IDBObjectStore) => void): Promise<void> {
   return new Promise((resolve, reject) => {
-    const transaction = db.transaction([UI_ICONS_STORE], 'readwrite')
-    const store = transaction.objectStore(UI_ICONS_STORE)
-    const request = store.put(dataToStore, iconId)
-    
-    request.onsuccess = () => {
-      console.log(`✅ UI图标已保存到IndexedDB: ${iconId}`)
-      // 触发图标变化事件
+    const tx = db.transaction(store, 'readwrite')
+    tx.oncomplete = () => {
+      db.close()
       window.dispatchEvent(new Event('iconChanged'))
+      window.dispatchEvent(new Event('uiIconsChanged'))
       resolve()
     }
-    request.onerror = () => reject(request.error)
+    tx.onabort = tx.onerror = () => { db.close(); reject(tx.error || new Error('图标事务中止，原设置未更改')) }
+    try { change(tx.objectStore(store)) } catch (error) { tx.abort(); reject(error) }
   })
+}
+async function durableImage(data: Blob | string): Promise<Blob | string> {
+  if (typeof data === 'string' && /^(data:|blob:)/.test(data)) {
+    const response = await fetch(data)
+    if (!response.ok) throw new Error('图片已失效，请重新选择原文件')
+    return response.blob()
+  }
+  return data
+}
+
+// 保存UI图标
+export const saveUIIcon = async (iconId: string, imageData: Blob | string): Promise<void> => {
+  const data = await durableImage(imageData)
+  const db = await initDB()
+  await persistIcon(db, UI_ICONS_STORE, target => { target.put(data, iconId) })
 }
 
 // 获取UI图标
@@ -63,6 +66,7 @@ export const getUIIcon = async (iconId: string): Promise<string | null> => {
     const request = store.get(iconId)
     
     request.onsuccess = () => {
+      db.close()
       const data = request.result
       if (!data) {
         resolve(null)
@@ -79,88 +83,39 @@ export const getUIIcon = async (iconId: string): Promise<string | null> => {
         resolve(null)
       }
     }
-    request.onerror = () => reject(request.error)
+    request.onerror = () => { db.close(); reject(request.error) }
   })
 }
 
 // 获取所有UI图标
 export const getAllUIIcons = async (): Promise<Record<string, string>> => {
   const db = await initDB()
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction([UI_ICONS_STORE], 'readonly')
-    const store = transaction.objectStore(UI_ICONS_STORE)
-    const request = store.getAllKeys()
-    
-    request.onsuccess = async () => {
-      const keys = request.result as string[]
-      const icons: Record<string, string> = {}
-      
-      for (const key of keys) {
-        const icon = await getUIIcon(key)
-        if (icon) {
-          icons[key] = icon
-        }
-      }
-      
-      resolve(icons)
-    }
-    request.onerror = () => reject(request.error)
+  const keys = await new Promise<string[]>((resolve, reject) => {
+    const request = db.transaction(UI_ICONS_STORE, 'readonly').objectStore(UI_ICONS_STORE).getAllKeys()
+    request.onsuccess = () => { db.close(); resolve(request.result as string[]) }
+    request.onerror = () => { db.close(); reject(request.error) }
   })
+  const rows = await Promise.all(keys.map(async key => [key, await getUIIcon(key)] as const))
+  return Object.fromEntries(rows.filter((row): row is readonly [string, string] => row[1] !== null))
 }
 
 // 删除UI图标
 export const deleteUIIcon = async (iconId: string): Promise<void> => {
   const db = await initDB()
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction([UI_ICONS_STORE], 'readwrite')
-    const store = transaction.objectStore(UI_ICONS_STORE)
-    const request = store.delete(iconId)
-    
-    request.onsuccess = () => {
-      console.log(`✅ UI图标已删除: ${iconId}`)
-      // 触发图标变化事件
-      window.dispatchEvent(new Event('iconChanged'))
-      resolve()
-    }
-    request.onerror = () => reject(request.error)
-  })
+  await persistIcon(db, UI_ICONS_STORE, target => { target.delete(iconId) })
 }
 
 // 清空所有UI图标
 export const clearAllUIIcons = async (): Promise<void> => {
   const db = await initDB()
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction([UI_ICONS_STORE], 'readwrite')
-    const store = transaction.objectStore(UI_ICONS_STORE)
-    const request = store.clear()
-    
-    request.onsuccess = () => resolve()
-    request.onerror = () => reject(request.error)
-  })
+  await persistIcon(db, UI_ICONS_STORE, target => { target.clear() })
 }
 
 // 保存桌面图标  
 export const saveDesktopIcon = async (appId: string, imageData: Blob | string): Promise<void> => {
+  const data = await durableImage(imageData)
   const db = await initDB()
-  
-  // 如果是base64字符串，转为Blob（兼容旧代码）
-  let dataToStore = imageData
-  if (typeof imageData === 'string' && imageData.startsWith('data:')) {
-    const res = await fetch(imageData)
-    dataToStore = await res.blob()
-  }
-  
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction([DESKTOP_ICONS_STORE], 'readwrite')
-    const store = transaction.objectStore(DESKTOP_ICONS_STORE)
-    const request = store.put(dataToStore, appId)
-    
-    request.onsuccess = () => {
-      console.log(`✅ 桌面图标已保存: ${appId}`)
-      resolve()
-    }
-    request.onerror = () => reject(request.error)
-  })
+  await persistIcon(db, DESKTOP_ICONS_STORE, target => { target.put(data, appId) })
 }
 
 // 获取桌面图标
@@ -172,6 +127,7 @@ export const getDesktopIcon = async (appId: string): Promise<string | null> => {
     const request = store.get(appId)
     
     request.onsuccess = () => {
+      db.close()
       const data = request.result
       if (!data) {
         resolve(null)
@@ -188,62 +144,32 @@ export const getDesktopIcon = async (appId: string): Promise<string | null> => {
         resolve(null)
       }
     }
-    request.onerror = () => reject(request.error)
+    request.onerror = () => { db.close(); reject(request.error) }
   })
 }
 
 // 获取所有桌面图标
-export const getAllDesktopIcons = async (): Promise<Array<{appId: string, icon: string}>> => {
+export const getAllDesktopIcons = async (): Promise<Array<{ appId: string; icon: string }>> => {
   const db = await initDB()
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction([DESKTOP_ICONS_STORE], 'readonly')
-    const store = transaction.objectStore(DESKTOP_ICONS_STORE)
-    const request = store.getAllKeys()
-    
-    request.onsuccess = async () => {
-      const keys = request.result as string[]
-      const icons: Array<{appId: string, icon: string}> = []
-      
-      for (const key of keys) {
-        const icon = await getDesktopIcon(key)
-        if (icon) {
-          icons.push({ appId: key, icon })
-        }
-      }
-      
-      resolve(icons)
-    }
-    request.onerror = () => reject(request.error)
+  const keys = await new Promise<string[]>((resolve, reject) => {
+    const request = db.transaction(DESKTOP_ICONS_STORE, 'readonly').objectStore(DESKTOP_ICONS_STORE).getAllKeys()
+    request.onsuccess = () => { db.close(); resolve(request.result as string[]) }
+    request.onerror = () => { db.close(); reject(request.error) }
   })
+  const rows = await Promise.all(keys.map(async appId => ({ appId, icon: await getDesktopIcon(appId) })))
+  return rows.filter((row): row is { appId: string; icon: string } => row.icon !== null)
 }
 
 // 删除桌面图标
 export const deleteDesktopIcon = async (appId: string): Promise<void> => {
   const db = await initDB()
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction([DESKTOP_ICONS_STORE], 'readwrite')
-    const store = transaction.objectStore(DESKTOP_ICONS_STORE)
-    const request = store.delete(appId)
-    
-    request.onsuccess = () => {
-      console.log(`✅ 桌面图标已删除: ${appId}`)
-      resolve()
-    }
-    request.onerror = () => reject(request.error)
-  })
+  await persistIcon(db, DESKTOP_ICONS_STORE, target => { target.delete(appId) })
 }
 
 // 清空所有桌面图标
 export const clearAllDesktopIcons = async (): Promise<void> => {
   const db = await initDB()
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction([DESKTOP_ICONS_STORE], 'readwrite')
-    const store = transaction.objectStore(DESKTOP_ICONS_STORE)
-    const request = store.clear()
-    
-    request.onsuccess = () => resolve()
-    request.onerror = () => reject(request.error)
-  })
+  await persistIcon(db, DESKTOP_ICONS_STORE, target => { target.clear() })
 }
 
 // 获取存储使用情况
@@ -260,32 +186,23 @@ export const getStorageUsage = async (): Promise<{ used: number, available: numb
 
 // 从localStorage迁移到IndexedDB
 export const migrateFromLocalStorage = async (): Promise<void> => {
-  console.log('🔄 开始从localStorage迁移到IndexedDB...')
-  
-  try {
-    // 迁移UI图标
-    const uiIcons = localStorage.getItem('ui_custom_icons')
-    if (uiIcons) {
-      const icons = JSON.parse(uiIcons)
-      for (const [key, value] of Object.entries(icons)) {
-        await saveUIIcon(key, value as string)
-      }
-      console.log(`✅ 已迁移 ${Object.keys(icons).length} 个UI图标`)
+  const uiRaw = localStorage.getItem('ui_custom_icons')
+  if (uiRaw) {
+    const icons = JSON.parse(uiRaw)
+    for (const [key, data] of Object.entries(icons)) {
+      if (typeof data === 'string' && data && !await getUIIcon(key)) await saveUIIcon(key, data)
     }
-    
-    // 迁移桌面图标
-    const desktopIcons = localStorage.getItem('custom_icons')
-    if (desktopIcons) {
-      const icons = JSON.parse(desktopIcons) as Array<{appId: string, icon: string}>
-      for (const item of icons) {
-        await saveDesktopIcon(item.appId, item.icon)
-      }
-      console.log(`✅ 已迁移 ${icons.length} 个桌面图标`)
+    if (localStorage.getItem('ui_custom_icons') === uiRaw) localStorage.removeItem('ui_custom_icons')
+  }
+  const desktopRaw = localStorage.getItem('custom_icons')
+  if (desktopRaw) {
+    const icons = JSON.parse(desktopRaw)
+    if (!Array.isArray(icons)) throw new Error('旧桌面图标格式错误，原数据已保留')
+    for (const item of icons) {
+      const data = item.icon || item.customIcon
+      const id = item.appId === 'wechat' ? 'wechat-app' : item.appId
+      if (typeof id === 'string' && typeof data === 'string' && data && !await getDesktopIcon(id)) await saveDesktopIcon(id, data)
     }
-    
-    console.log('✅ 迁移完成！')
-  } catch (error) {
-    console.error('❌ 迁移失败:', error)
-    throw error
+    if (localStorage.getItem('custom_icons') === desktopRaw) localStorage.removeItem('custom_icons')
   }
 }

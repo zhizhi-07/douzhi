@@ -16,8 +16,8 @@ import {
   deleteUIIcon,
   saveDesktopIcon,
   getAllDesktopIcons,
-  deleteDesktopIcon,
-  getStorageUsage
+  getStorageUsage,
+  migrateFromLocalStorage
 } from '../utils/iconStorage'
 import { getImage, saveImage } from '../utils/unifiedStorage'
 
@@ -143,30 +143,22 @@ const GlobalDecoration = () => {
     }
   }
 
-  // 加载已保存的图标配置（UI图标）
+  // 与桌面共用迁移入口，旧 customIcon 不能被当成空值后删源。
   useEffect(() => {
+    let active = true
     const loadIcons = async () => {
       try {
-        let icons = await getAllUIIcons()
-        if (Object.keys(icons).length === 0) {
-          const localData = localStorage.getItem('ui_custom_icons')
-          if (localData) {
-            icons = JSON.parse(localData)
-            for (const [key, value] of Object.entries(icons)) {
-              await saveUIIcon(key, value)
-            }
-            localStorage.removeItem('ui_custom_icons')
-          }
-        }
-        setCustomIcons(icons)
-        updateStorageUsage()
+        await migrateFromLocalStorage()
+        const [ui, desktop] = await Promise.all([getAllUIIcons(), getAllDesktopIcons()])
+        if (!active) return
+        setCustomIcons(ui)
+        setDesktopIcons(desktop)
+        await updateStorageUsage()
       } catch (error) {
-        console.error('加载UI图标配置失败:', error)
+        console.error('加载图标配置失败，旧数据已保留:', error)
       }
     }
-    loadIcons()
-
-    // 加载图标调整参数
+    void loadIcons()
     const savedParams = localStorage.getItem('iconAdjustParams')
     if (savedParams) {
       try {
@@ -175,29 +167,7 @@ const GlobalDecoration = () => {
         console.error('加载图标调整参数失败:', e)
       }
     }
-  }, [])
-
-  // 加载桌面应用图标配置
-  useEffect(() => {
-    const loadIcons = async () => {
-      try {
-        let icons = await getAllDesktopIcons()
-        if (icons.length === 0) {
-          const localData = localStorage.getItem('custom_icons')
-          if (localData) {
-            icons = JSON.parse(localData)
-            for (const item of icons) {
-              await saveDesktopIcon(item.appId, item.icon)
-            }
-            localStorage.removeItem('custom_icons')
-          }
-        }
-        setDesktopIcons(icons)
-      } catch (error) {
-        console.error('加载桌面图标配置失败:', error)
-      }
-    }
-    loadIcons()
+    return () => { active = false }
   }, [])
 
   // 加载背景图片
@@ -214,12 +184,6 @@ const GlobalDecoration = () => {
     }
     loadBackgrounds()
   }, [])
-
-  // 保存UI图标配置到IndexedDB
-  const saveIconsToStorage = async (icons: Record<string, string>) => {
-    await updateStorageUsage()
-    window.dispatchEvent(new Event('uiIconsChanged'))
-  }
 
   // 压缩图片
   const compressImage = (file: File, maxWidth: number, maxHeight: number, quality: number): Promise<Blob> => {
@@ -326,7 +290,6 @@ const GlobalDecoration = () => {
           newDesktopIcons = [...desktopIcons, { appId: currentEditingIcon, icon: result }]
         }
         setDesktopIcons(newDesktopIcons)
-        window.dispatchEvent(new CustomEvent('iconChanged'))
       } else {
         await saveUIIcon(currentEditingIcon, compressedBlob)
 
@@ -335,8 +298,9 @@ const GlobalDecoration = () => {
           [currentEditingIcon]: result
         }
         setCustomIcons(newIcons)
-        sessionStorage.setItem('__preloaded_icons__', JSON.stringify(newIcons))
-        await saveIconsToStorage(newIcons)
+        // 预加载缓存不是持久化结果；配额不足不能把已提交的保存误报为失败。
+        try { sessionStorage.setItem('__preloaded_icons__', JSON.stringify(newIcons)) } catch { /* optional cache */ }
+        await updateStorageUsage()
         alert(`✅ ${iconNameMap[currentEditingIcon] || currentEditingIcon} 上传成功！`)
       }
 
@@ -996,15 +960,21 @@ const GlobalDecoration = () => {
                 重新上传
               </button>
               <button
-                onClick={() => {
-                  if (currentEditingIcon) {
-                    deleteUIIcon(currentEditingIcon)
+                onClick={async () => {
+                  if (!currentEditingIcon) return
+                  const iconId = currentEditingIcon
+                  try {
+                    await deleteUIIcon(iconId)
                     setCustomIcons(prev => {
-                      const newIcons = { ...prev }
-                      delete newIcons[currentEditingIcon]
-                      return newIcons
+                      const next = { ...prev }
+                      delete next[iconId]
+                      return next
                     })
+                    try { sessionStorage.removeItem('__preloaded_icons__') } catch { /* optional cache */ }
                     setCurrentEditingIcon(null)
+                    setShowFloatingPreview(false)
+                  } catch (error) {
+                    alert(`删除失败，原图标已保留: ${error instanceof Error ? error.message : '未知错误'}`)
                   }
                 }}
                 className="flex-1 py-2 bg-red-50 text-red-500 text-xs font-medium rounded-lg hover:bg-red-100"
@@ -1015,9 +985,13 @@ const GlobalDecoration = () => {
             <button
               onClick={() => {
                 const allParams = { ...adjustParams }
-                localStorage.setItem('iconAdjustParams', JSON.stringify(allParams))
-                window.dispatchEvent(new CustomEvent('iconAdjust', { detail: allParams }))
-                setShowFloatingPreview(false)
+                try {
+                  localStorage.setItem('iconAdjustParams', JSON.stringify(allParams))
+                  window.dispatchEvent(new CustomEvent('iconAdjust', { detail: allParams }))
+                  setShowFloatingPreview(false)
+                } catch {
+                  alert('保存调整失败：存储空间不足，原设置未更改')
+                }
               }}
               className="w-full py-2 bg-blue-500 text-white text-xs font-medium rounded-lg hover:bg-blue-600"
             >

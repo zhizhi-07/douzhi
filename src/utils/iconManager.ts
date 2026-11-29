@@ -17,6 +17,8 @@ const APP_ID_MAP: Record<string, string> = {}
 
 // 缓存IndexedDB中的图标
 let iconCache: Record<string, string> = {}
+let generation = 0
+window.addEventListener('iconChanged', () => { generation++; iconCache = {} })
 
 /**
  * 获取应用的自定义图标（同步版本，用于向后兼容）
@@ -74,9 +76,10 @@ export const getCustomIconAsync = async (appId: string): Promise<string | null> 
     }
     
     // 从 IndexedDB 读取
+    const version = generation
     const icon = await getDesktopIcon(appId)
     if (icon) {
-      iconCache[appId] = icon
+      if (version === generation) iconCache[appId] = icon
       console.log(`✅ 从IndexedDB获取桌面图标: ${appId}`)
       return icon
     }
@@ -95,7 +98,10 @@ export const getCustomIconAsync = async (appId: string): Promise<string | null> 
 export const preloadDesktopIcons = async (): Promise<void> => {
   try {
     const { getAllDesktopIcons } = await import('./iconStorage')
+    const version = generation
     const icons = await getAllDesktopIcons()
+    if (version !== generation) return
+    iconCache = {}
     icons.forEach(item => {
       if (item.icon) {
         iconCache[item.appId] = item.icon
