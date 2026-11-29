@@ -233,3 +233,29 @@ test('active decoration migrates legacy customIcon without losing canonical icon
   await expect(remove).not.toBeVisible()
   expect(await page.evaluate(async () => (await import('/src/utils/iconStorage.ts')).getUIIcon('chat-add-btn'))).toBeNull()
 })
+
+
+test('style export excludes identity portraits and legacy style import preserves all host avatars', async ({ page }) => {
+  await page.evaluate(async () => {
+    const r = indexedDB.open('AvatarStorage', 1)
+    r.onupgradeneeded = () => r.result.createObjectStore('avatars', { keyPath: 'id' })
+    const db = await new Promise<IDBDatabase>(ok => { r.onsuccess = () => ok(r.result) })
+    const tx = db.transaction('avatars', 'readwrite')
+    for (const id of ['user', 'account_A', 'character_C']) tx.objectStore('avatars').put({ id, data: 'PRIVATE_PORTRAIT_' + id, updatedAt: 1 })
+    await new Promise<void>(ok => { tx.oncomplete = () => ok() }); db.close()
+  })
+  const backup = await exportBackup(page, 'style')
+  expect(JSON.stringify(backup)).not.toContain('PRIVATE_PORTRAIT_')
+  await page.evaluate(async () => {
+    await (await import('/src/utils/dataManager.ts')).importAllData(new File([JSON.stringify({ type: 'style', localStorage: { global_button_color: '#654321' }, indexedDB: { AvatarStorage: { avatars: { keys: ['user', 'account_A', 'character_C'], values: ['user', 'account_A', 'character_C'].map(id => ({ id, data: 'INJECTED', updatedAt: 2 })) } } } })], 'legacy-style.json'))
+  })
+  const restored = await page.evaluate(async () => {
+    const r = indexedDB.open('AvatarStorage', 1), db = await new Promise<IDBDatabase>(ok => { r.onsuccess = () => ok(r.result) })
+    const request = db.transaction('avatars').objectStore('avatars').getAll()
+    const rows = await new Promise<any[]>(ok => { request.onsuccess = () => ok(request.result) }); db.close()
+    return { rows, color: localStorage.getItem('global_button_color') }
+  })
+  expect(restored.color).toBe('#654321')
+  expect(restored.rows).toHaveLength(3)
+  for (const row of restored.rows) expect(row.data).toBe('PRIVATE_PORTRAIT_' + row.id)
+})

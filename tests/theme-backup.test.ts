@@ -129,3 +129,12 @@ it('propagates aborted background writes instead of publishing a fake memory-onl
   await expect(backgrounds.saveBackgroundBase64('moments_cover', 'data:image/png;base64,bmV3')).rejects.toThrow()
   expect(await backgrounds.getBackground('moments_cover')).toBe('data:image/png;base64,b2xk')
 })
+
+it('legacy theme portrait records cannot export or replace user/account/character identities', () => {
+  const current: DatabaseBackup = { version: 1, stores: { avatars: store(['user', 'account_A'], [{ id: 'user', data: 'HOST' }, { id: 'account_A', data: 'ACCOUNT' }], 'id') } }
+  expect(selectStyleDatabase('AvatarStorage', current).stores.avatars.values).toEqual([])
+  const plan = normalizeBackup({ type: 'style', indexedDB: { AvatarStorage: { avatars: { keys: ['user', 'character_C'], values: [{ id: 'user', data: 'INJECT' }, { id: 'character_C', data: 'INJECT' }] } } } })
+  const merged = mergeStyleDatabase(current, plan.databases.AvatarStorage)
+  expect(merged.stores.avatars.keys).toEqual(['user', 'account_A'])
+  expect(merged.stores.avatars.values).toEqual(current.stores.avatars.values)
+})

@@ -13,6 +13,9 @@ export const isStyleStorageKey = (key: string): boolean => STYLE_KEYS.has(key) |
   /^(?:global_(?:button|background|font|text|theme|decoration)(?:_|$)|chat_(?:top_bar|bottom_bar|plus_button|emoji_button|send_button)(?:_|$)|(?:user_|ai_)?avatar_(?:frame|shape|size)(?:_|$)|hide_avatar(?:_|$)|(?:user|ai)_(?:bubble_color|text_color|bubble_css)_|wallpaper_|chat_background(?:_|$)|offline-bg-|desktop-time-bg-(?:scale|x|y)$)/.test(key)
 
 export function isStyleRecord(database: string, store: string, key: IDBValidKey): boolean {
+  // User/account/character portraits are identity data, not avatar frames.
+  // Keep accepting legacy theme files with this schema, but never export/apply their portraits.
+  if (database === 'AvatarStorage') return false
   if (database !== 'AppStorage') return true
   if (store === 'audio') return typeof key === 'string' && ['custom_sound', 'send_sound', 'notify_sound', 'call_sound'].includes(key)
   if (store === 'settings') return typeof key === 'string' && key.startsWith('avatar_frame_settings_')

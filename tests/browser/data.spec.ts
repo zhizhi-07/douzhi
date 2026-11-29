@@ -65,6 +65,7 @@ test('legacy style imports use the real database version and inline keys', async
     const backup = { type: 'style', version: '2.2', exportTime: 'test', indexedDB: {
       EmojiDB: { emojis: { keys: ['custom_emojis'], values: [[{ id: 1, url: 'data:image/png;base64,test', name: 'test', useCount: 1 }]] } },
       AvatarStorage: { avatars: { keys: ['user'], values: [{ id: 'user', data: 'avatar data', updatedAt: 1 }] } },
+      FontStorage: { fonts: { keys: ['TestFont'], values: [{ name: 'TestFont', url: 'data:font/ttf;base64,AA==', family: 'TestFont' }] } },
     } }
     await manager.importAllData(new File([JSON.stringify(backup)], 'style.json'))
     const read = async (name: string, store: string, key: string) => {
@@ -76,12 +77,15 @@ test('legacy style imports use the real database version and inline keys', async
       db.close()
       return result
     }
-    return { emojis: await read('EmojiDB', 'emojis', 'custom_emojis'), avatar: await read('AvatarStorage', 'avatars', 'user') }
+    return { emojis: await read('EmojiDB', 'emojis', 'custom_emojis'), avatar: await read('AvatarStorage', 'avatars', 'user'), font: await read('FontStorage', 'fonts', 'TestFont') }
   })
   expect(result.emojis.value).toHaveLength(1)
   expect(result.emojis.version).toBe(3)
   expect(result.avatar.keyPath).toBe('id')
-  expect(result.avatar.value.data).toBe('avatar data')
+  expect(result.avatar.value).toBeUndefined() // Legacy themes must not replace identity portraits.
+  expect(result.font.keyPath).toBe('name')
+  expect(result.font.value.name).toBe('TestFont')
+  expect(result.font.value.url).toBe('data:font/ttf;base64,AA==')
 })
 
 test('export preserves binary icon payloads and does not create absent empty databases', async ({ page }) => {
