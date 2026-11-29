@@ -70,7 +70,9 @@ export async function settleTransfer(chat: MoneyChat, messageId: string | number
       return messages
     }
     // Ledger ID also prevents re-credit if an imported/stale message resets status to pending.
-    const walletCredit = (action === 'receive' && actor.id === 'user') || (action === 'reject' && fromUser)
+    // Old group builds never debited outgoing transfers; do not manufacture refunds for those messages.
+    const wasDebited = chat.kind === 'private' || ledger.transactions.some(t => t.id === `send:${key}:${message.id}` && t.type === 'transfer_send')
+    const walletCredit = (action === 'receive' && actor.id === 'user') || (action === 'reject' && fromUser && wasDebited)
     if (walletCredit) {
       if (action === 'reject' && transfer.paidByIntimatePay) {
         const relation = relations.find(r => r.id === transfer.intimatePayRelationId || (!transfer.intimatePayRelationId && r.characterName === transfer.intimatePayCharacterName && r.type === 'character_to_user'))

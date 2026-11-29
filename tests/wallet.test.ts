@@ -139,6 +139,11 @@ describe('atomic simulated wallet', () => {
     await expect(a.wallet.rechargeWithIntimatePay('AI', 20)).rejects.toThrow(); vi.restoreAllMocks()
     expect(await a.wallet.getBalance()).toBe(0); expect((await a.wallet.getIntimatePayRelationsAsync())[0].usedAmount).toBe(0)
   })
+  it('does not mint a refund for an old group transfer that was sent without debiting any balance', async () => {
+    const a = await api(); a.group.addMessage('g', groupTransfer('msg_legacy_free', 'user', 'ai', 100)); await a.group.flushMessages('g')
+    await a.messages.settleTransfer(group, 'msg_legacy_free', 'reject', { id: 'ai', name: 'AI' })
+    expect(await a.wallet.getBalance()).toBe(0); expect(await a.wallet.getTransactions()).toEqual([])
+  })
   it.each([NaN, Infinity, -1, 0, 0.001, Number.MAX_VALUE])('rejects invalid recharge %s without any balance or flow', async amount => {
     const a = await api(); await expect(a.wallet.recharge(amount)).rejects.toThrow(); expect(await a.wallet.getBalance()).toBe(0); expect(await a.wallet.getTransactions()).toEqual([])
   })
