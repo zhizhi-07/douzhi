@@ -157,6 +157,7 @@ const GroupMessageItem: React.FC<GroupMessageItemProps> = ({
                   timestamp: msg.timestamp || Date.now(),
                   content: msg.content
                 } as any}
+                transferDetailPath={`/group/${msg.groupId}/transfer/${encodeURIComponent(msg.id)}`}
                 characterId={msg.userId}
                 characterName={displayName}
                 onAcceptInvite={() => {}}

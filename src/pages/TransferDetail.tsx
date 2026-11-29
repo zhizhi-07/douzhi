@@ -1,3 +1,4 @@
+import { groupChatManager, type GroupMessage } from '../utils/groupChatManager'
 import { useState, useEffect } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import { ensureMessagesLoaded } from '../utils/simpleMessageManager'
@@ -10,20 +11,24 @@ export default function TransferDetail() {
   const { chatId, messageId } = useParams()
   const navigate = useNavigate()
   const location = useLocation()
-  const [message, setMessage] = useState<Message | null>(null)
+  const isGroup = location.pathname.startsWith('/group/')
+  const [message, setMessage] = useState<Message | GroupMessage | null>(null)
   const [loading, setLoading] = useState(true)
 
   // 从路由 state 获取额外信息
   const { characterName = '对方' } = location.state || {}
 
   useEffect(() => {
+    let active = true
+    setLoading(true)
+    setMessage(null)
     const loadData = async () => {
       if (!chatId || !messageId) return
       
       try {
-        const messages = await ensureMessagesLoaded(chatId)
-        const msg = messages.find(m => m.id === Number(messageId))
-        if (msg) {
+        const messages = isGroup ? await groupChatManager.loadMessagesAsync(chatId) : await ensureMessagesLoaded(chatId)
+        const msg = messages.find(m => String(m.id) === messageId)
+        if (msg && active) {
           setMessage(msg)
         } else {
           console.error('未找到转账消息')
@@ -31,29 +36,31 @@ export default function TransferDetail() {
       } catch (error) {
         console.error('加载消息失败:', error)
       } finally {
-        setLoading(false)
+        if (active) setLoading(false)
       }
     }
     
     loadData()
-  }, [chatId, messageId])
+    return () => { active = false }
+  }, [chatId, messageId, isGroup])
 
   if (loading) return <div className="min-h-screen bg-[#ededed]" />
   if (!message || !message.transfer) return <div className="min-h-screen bg-[#ededed] flex items-center justify-center text-gray-500">消息不存在</div>
 
   const { amount, message: transferMessage, status } = message.transfer
-  const isSent = message.type === 'sent'
+  const isSent = isGroup ? ('userId' in message && message.userId === 'user') : message.type === 'sent'
+  const isRecipient = !isGroup || ('toUserId' in message.transfer && message.transfer.toUserId === 'user')
   const isPending = status === 'pending'
   const isReceived = status === 'received'
-  const isExpired = status === 'expired'
+  const isExpired = status === 'expired' || String(status) === 'refunded'
 
   const settle = async (action: 'receive' | 'reject') => {
     if (!chatId || !message) return
     const key = getAccountChatKey(chatId)
     try {
       const user = getUserInfo()
-      const messages = await settleTransfer({ kind: 'private', chatId }, message.id, action, { id: 'user', name: user.nickname || user.realName || '用户' }, characterName)
-      if (getAccountChatKey(chatId) === key) setMessage(messages.find(m => m.id === message.id) || null)
+      const messages = await settleTransfer({ kind: isGroup ? 'group' : 'private', chatId }, message.id, action, { id: 'user', name: user.nickname || user.realName || '用户' }, characterName)
+      if (isGroup || getAccountChatKey(chatId) === key) setMessage(messages.find(m => m.id === message.id) || null)
     } catch (error) { alert(`操作失败：${error instanceof Error ? error.message : '请重试'}`) }
   }
   const handleReceive = () => settle('receive')
@@ -112,7 +119,7 @@ export default function TransferDetail() {
           <div className="flex justify-between text-sm">
             <span className="text-gray-500">转账时间</span>
             <span className="text-gray-400">
-              {new Date(message.timestamp).toLocaleString('zh-CN', {
+              {new Date(message.timestamp || 0).toLocaleString('zh-CN', {
                 hour12: false,
                 year: 'numeric',
                 month: '2-digit',
@@ -127,7 +134,7 @@ export default function TransferDetail() {
         {/* 底部操作区 */}
         <div className="w-full pb-12 pt-6 space-y-4 flex flex-col items-center">
           {/* 只有在待处理状态且不是自己发送的转账才显示操作按钮 */}
-          {!isSent && isPending && (
+          {!isSent && isRecipient && isPending && (
             <>
               {/* 确认收款按钮 */}
               <button

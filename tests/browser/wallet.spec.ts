@@ -109,3 +109,30 @@ test('legacy LS wallet migrates even if LS writes are full; native reload and ba
   await page.reload()
   expect(await page.evaluate(async () => (await import('/src/utils/walletUtils.ts')).getBalance())).toBe(12.35)
 })
+
+
+test('actual group transfer card opens group detail with exact ID, credits once and hides actions for another recipient', async ({ page }) => {
+  await page.evaluate(async () => {
+    localStorage.setItem('auth_channel', 'cloudflare'); localStorage.setItem('cf_auth_token', 'test-only'); localStorage.setItem('indexeddb_migration_completed', '1.0')
+    const db = await import('/src/utils/indexedDBManager.ts')
+    await db.setItem(db.STORES.CHARACTERS, 'all', [{ id: 'wallet-ai', realName: 'Synthetic AI', createdAt: new Date().toISOString() }])
+    await db.setItem(db.STORES.MISC, 'group_chats', [{ id: 'group-ui', name: 'Synthetic Wallet Group', memberIds: ['user', 'wallet-ai'], members: [{ id: 'user', role: 'owner' }, { id: 'wallet-ai', role: 'member' }], owner: 'user', createdAt: new Date().toISOString() }])
+    await db.setItem(db.STORES.MESSAGES, 'group_group-ui', ['user', 'wallet-ai'].map((recipient, i) => ({ id: `msg_12345678901234567890123${i}`, groupId: 'group-ui', userId: 'wallet-ai', userName: 'Synthetic AI', userAvatar: '', type: 'text', content: '', time: '12:00', timestamp: i + 1, messageType: 'transfer', transfer: { amount: 20, message: i ? 'NOT_FOR_USER' : 'GROUP_REAL_ROUTE', status: 'pending', toUserId: recipient, toUserName: recipient } })))
+    await db.updateItem(db.STORES.MESSAGES, 'group_group-ui', (messages: any[]) => [...messages, { id: 'msg_987654321098765432109876', groupId: 'group-ui', userId: 'wallet-ai', userName: 'Synthetic AI', userAvatar: '', type: 'text', content: '', time: '12:00', timestamp: 3, messageType: 'redPacket', redPacket: { totalAmount: 20, count: 1, remaining: 20, remainingCount: 1, received: [], blessing: 'GROUP_REAL_PACKET' } }])
+
+  })
+  await page.goto('/group/group-ui')
+  await page.locator('.transfer-card').filter({ hasText: 'GROUP_REAL_ROUTE' }).click()
+  await expect(page).toHaveURL(/\/group\/group-ui\/transfer\/msg_123456789012345678901230$/)
+  const receive = page.getByRole('button', { name: '确认收款' }); await expect(receive).toBeVisible()
+  await receive.evaluate(button => { (button as HTMLElement).click(); (button as HTMLElement).click() })
+  await expect(page.getByText('已存入零钱', { exact: true })).toBeVisible()
+  await page.goto('/wallet'); await expect(page.getByText('20.00', { exact: true })).toBeVisible()
+  await page.goto('/group/group-ui'); await page.locator('.transfer-card').filter({ hasText: 'NOT_FOR_USER' }).click()
+  await expect(page.getByText('转账详情', { exact: true })).toBeVisible(); await expect(page.getByRole('button', { name: '确认收款' })).toHaveCount(0)
+  await page.goto('/group/group-ui'); await page.getByText('GROUP_REAL_PACKET', { exact: true }).click()
+  await page.getByRole('button', { name: '開', exact: true }).click()
+  await expect.poll(() => page.evaluate(async () => (await import('/src/utils/walletUtils.ts')).getBalance())).toBe(40)
+  await page.goto('/wallet'); await expect(page.getByText('40.00', { exact: true })).toBeVisible()
+
+})
