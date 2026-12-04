@@ -5,7 +5,7 @@
 import { useState, useEffect } from 'react'
 import { Message } from '../types/chat'
 import { generateAISummaryWithMeta } from '../utils/subApiManager'
-import { saveMessages } from '../utils/simpleMessageManager'
+import { saveMessages, ensureMessagesLoaded, deleteMessage } from '../utils/simpleMessageManager'
 import { memoryManager } from '../utils/memorySystem'
 
 interface MemoryItem {
@@ -17,6 +17,7 @@ interface MemoryItem {
   createdAt: number
   importance: 'low' | 'normal' | 'high'
   characterId: string
+  systemMemoryId?: string
 }
 
 interface MemoryStorageProps {
@@ -138,19 +139,19 @@ const MemoryStorage: React.FC<MemoryStorageProps> = ({
       characterId
     }
 
-    saveMemories([...memories, newMemory])
-    
     // 🔥🔥🔥 同时保存到 memorySystem 中，让记忆管理页面能看到
     if (characterId) {
       const system = memoryManager.getSystem(characterId)
-      system.addMemory(
+      const systemMemory = system.addMemory(
         'event',  // 线下记录作为事件类型
         `[线下记录] ${memoryTitle}\n${generatedSummary || '暂无总结'}`,
         7,  // 较高的重要度
         memoryTags.split(',').map(tag => tag.trim()).filter(Boolean)
       )
+      newMemory.systemMemoryId = systemMemory.id
       console.log('✅ 线下记录已同步到记忆系统')
     }
+    saveMemories([...memories, newMemory])
     
     // 🔥 同时在线上聊天中创建一条线下记录消息
     if (allMessages && onUpdateMessages) {
@@ -195,11 +196,29 @@ const MemoryStorage: React.FC<MemoryStorageProps> = ({
   }
 
   // 删除记忆
-  const deleteMemory = (memoryId: string) => {
+  const deleteMemory = async (memoryId: string) => {
     if (confirm('确定删除这条记忆？')) {
-      saveMemories(memories.filter(m => m.id !== memoryId))
-      if (selectedMemory?.id === memoryId) {
-        setSelectedMemory(null)
+      const memory = memories.find(item => item.id === memoryId)
+      if (!memory) return
+      try {
+        const messages = await ensureMessagesLoaded(characterId)
+        await Promise.all(messages.filter(message => message.offlineSummary?.memoryId === memoryId)
+          .map(message => deleteMessage(characterId, message.id)))
+        const system = memoryManager.getSystem(characterId)
+        // Older saves lack a link; remove only the closest matching legacy copy.
+        const legacyContent = `[线下记录] ${memory.title}\n${memory.summary || '暂无总结'}`
+        const linkedId = memory.systemMemoryId || system.searchMemories({ keyword: legacyContent })
+          .filter(item => item.content === legacyContent)
+          .sort((a, b) => Math.abs(a.timestamp - memory.createdAt) - Math.abs(b.timestamp - memory.createdAt))[0]?.id
+        if (linkedId) system.deleteMemory(linkedId)
+        saveMemories(memories.filter(m => m.id !== memoryId))
+        if (allMessages && onUpdateMessages) onUpdateMessages(allMessages.filter(message => message.offlineSummary?.memoryId !== memoryId))
+        if (selectedMemory?.id === memoryId) {
+          setSelectedMemory(null)
+        }
+      } catch (error) {
+        console.error('删除记忆失败，可重试:', error)
+        alert('记忆未完全删除，请重试；列表记录已保留。')
       }
     }
   }

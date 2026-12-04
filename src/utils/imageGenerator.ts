@@ -1,3 +1,4 @@
+import { featureAvailability } from '../config/featureAvailability'
 /**
  * AI图片生成工具
  * 使用 Pollinations.ai 免费生图API
@@ -15,6 +16,9 @@ export async function generateImage(
   width: number = 512,
   height: number = 512
 ): Promise<string | null> {
+  // 同时封住旧头像/小红书包装入口，不向免费生图服务发请求。
+  if (!featureAvailability.freeImageGeneration) return null
+
   try {
     console.log('🎨 [生图] 开始生成图片:', description)
     

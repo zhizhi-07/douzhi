@@ -7,6 +7,7 @@
 import type { Character } from '../services/characterService'
 import * as IDB from './indexedDBManager'
 import { getCoupleSpaceRelation, endCoupleSpaceRelation, removeFamilyMember, isMemberInFamily } from './coupleSpaceUtils'
+import { lorebookManager } from './lorebookSystem'
 
 // 内存缓存
 let characterCache: Character[] | null = null
@@ -178,6 +179,14 @@ export async function deleteCharacter(id: string): Promise<void> {
     localStorage.removeItem(key)
     console.log(`✅ 已删除 localStorage 键: ${key}`)
   })
+
+  for (const book of lorebookManager.getAllLorebooks()) {
+    if (Array.isArray(book.character_ids) && book.character_ids.includes(id)) {
+      if (!lorebookManager.updateLorebook(book.id, { character_ids: book.character_ids.filter(characterId => characterId !== id) })) {
+        console.error('角色已删除，但世界书关联清理失败，请在世界书中重试:', book.id)
+      }
+    }
+  }
   
   // 5. 清理情侣空间关系（如果该角色有关联的情侣空间）
   try {

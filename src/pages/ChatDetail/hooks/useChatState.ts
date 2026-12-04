@@ -11,7 +11,7 @@ import { clearUnread } from '../../../utils/simpleNotificationManager'
 import { getCurrentAccountId } from '../../../utils/accountManager'
 import { mergeMessages } from '../../../utils/mergeMessages'
 
-export const useChatState = (chatId: string) => {
+export const useChatState = (chatId: string, sceneMode?: 'online' | 'offline') => {
   // 角色信息
   const [character, setCharacter] = useState<Character | null>(null)
 
@@ -22,7 +22,7 @@ export const useChatState = (chatId: string) => {
   const [accountId, setAccountId] = useState(() => getCurrentAccountId())
 
   const activeContext = useRef('')
-  activeContext.current = `${chatId}:${accountId}`
+  activeContext.current = `${chatId}:${accountId}:${sceneMode || 'all'}`
   const loadRequest = useRef(0)
 
   // 🔥 分页加载状态
@@ -98,7 +98,7 @@ export const useChatState = (chatId: string) => {
     setCurrentOffset(0)
     setTotalMessageCount(0)
     try {
-      const result = await loadMessagesPaginated(chatId, 30)
+      const result = await loadMessagesPaginated(chatId, 30, 0, sceneMode)
       if (!isCurrent()) return
       setMessagesState(previous => mergeMessages(result.messages, previous))
       setTotalMessageCount(result.total)
@@ -131,7 +131,8 @@ export const useChatState = (chatId: string) => {
       const { messages: moreMessages, hasMore } = await loadMessagesPaginated(
         chatId,
         LOAD_MORE_COUNT,
-        currentOffset
+        currentOffset,
+        sceneMode
       )
 
       if (activeContext.current !== context) return
@@ -189,7 +190,7 @@ export const useChatState = (chatId: string) => {
     } finally {
       if (activeContext.current === context) setIsLoadingMessages(false)
     }
-  }, [chatId, hasMoreMessages, isLoadingMessages, currentOffset])
+  }, [chatId, hasMoreMessages, isLoadingMessages, currentOffset, sceneMode])
 
   /**
    * 加载消息（提取为函数，便于复用 - 兼容旧代码）
@@ -342,7 +343,7 @@ export const useChatState = (chatId: string) => {
       mounted = false // 清理标记
       loadRequest.current++
     }
-  }, [chatId, accountId]) // 移除 loadChatMessagesInitial 依赖，避免循环
+  }, [chatId, accountId, sceneMode]) // 移除 loadChatMessagesInitial 依赖，避免循环
   
   /**
    * 监听页面可见性和焦点，当返回聊天窗口时重新加载消息

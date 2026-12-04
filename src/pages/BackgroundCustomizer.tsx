@@ -6,8 +6,9 @@ import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import StatusBar from '../components/StatusBar'
 import { migrateFromLocalStorage } from '../utils/backgroundStorage'
-import { saveImage, getImage, deleteFromIndexedDB, saveToIndexedDB } from '../utils/unifiedStorage'
+import { saveImage, getImage, deleteFromIndexedDB } from '../utils/unifiedStorage'
 import { saveUIIcon, getUIIcon, deleteUIIcon } from '../utils/iconStorage'
+import { readImageUpload } from '../utils/imageUpload'
 
 const BackgroundCustomizer = () => {
   const navigate = useNavigate()
@@ -74,255 +75,46 @@ const BackgroundCustomizer = () => {
   const bubble1FileRef = useRef<HTMLInputElement>(null)
   const bubble2FileRef = useRef<HTMLInputElement>(null)
 
-  // 上传桌面背景
-  const handleDesktopUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
+  const uploadBackground = async (
+    e: React.ChangeEvent<HTMLInputElement>, key: string,
+    setBackground: (value: string) => void, setUploading: (value: boolean) => void, eventName: string
+  ) => {
+    const input = e.currentTarget
+    const file = input.files?.[0]
     if (!file) return
-
-    if (!file.type.startsWith('image/')) {
-      alert('请选择图片文件')
-      return
-    }
-
-    setDesktopUploading(true)
-
+    setUploading(true)
     try {
-      const { compressAndConvertToBase64 } = await import('../utils/imageUtils')
-      const base64 = await compressAndConvertToBase64(file, 1920, 1080, 0.75)
-      const base64String = `data:image/jpeg;base64,${base64}`
-
-      setDesktopBg(base64String)
-      await saveImage('desktop_bg', base64String)
-
-      const desktopEl = document.querySelector('.desktop-background') as HTMLElement
-      if (desktopEl) {
-        desktopEl.style.backgroundImage = `url(${base64String})`
-      }
-
-      window.dispatchEvent(new Event('desktopBackgroundUpdate'))
+      const image = await readImageUpload(file)
+      await saveImage(key, image)
+      setBackground(image)
+      window.dispatchEvent(new Event(eventName))
     } catch (error) {
-      console.error('背景压缩失败:', error)
-      alert('图片处理失败，请重试')
+      alert(`图片保存失败：${error instanceof Error ? error.message : '未知错误'}`)
     } finally {
-      setDesktopUploading(false)
+      setUploading(false)
+      input.value = ''
     }
   }
-
-  // 上传音乐背景
-  const handleMusicUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-
-    if (!file.type.startsWith('image/')) {
-      alert('请选择图片文件')
-      return
-    }
-
-    setMusicUploading(true)
-
+  const removeBackground = async (key: string, setBackground: (value: string) => void, eventName: string) => {
+    if (!confirm('确定要删除该背景吗？')) return
     try {
-      const { compressAndConvertToBase64 } = await import('../utils/imageUtils')
-      const base64 = await compressAndConvertToBase64(file, 1920, 1080, 0.75)
-      const base64String = `data:image/jpeg;base64,${base64}`
-
-      setMusicBg(base64String)
-      await saveImage('music_bg', base64String)
-      window.dispatchEvent(new Event('musicBackgroundUpdate'))
-    } catch (error) {
-      console.error('背景压缩失败:', error)
-      alert('图片处理失败，请重试')
-    } finally {
-      setMusicUploading(false)
-    }
+      await deleteFromIndexedDB('IMAGES', key)
+      setBackground('')
+      window.dispatchEvent(new Event(eventName))
+    } catch (error) { alert('背景删除失败，原设置已保留') }
   }
-
-  // 删除桌面背景
-  const handleRemoveDesktop = async () => {
-    if (confirm('确定要删除桌面背景吗？')) {
-      setDesktopBg('')
-      await deleteFromIndexedDB('IMAGES', 'desktop_bg')
-
-      const desktopEl = document.querySelector('.desktop-background') as HTMLElement
-      if (desktopEl) {
-        desktopEl.style.backgroundImage = ''
-      }
-
-      window.dispatchEvent(new Event('desktopBackgroundUpdate'))
-    }
-  }
-
-  // 删除音乐背景
-  const handleRemoveMusic = async () => {
-    if (confirm('确定要删除音乐背景吗？')) {
-      setMusicBg('')
-      await deleteFromIndexedDB('IMAGES', 'music_bg')
-      window.dispatchEvent(new Event('musicBackgroundUpdate'))
-    }
-  }
-
-  // 上传微信背景
-  const handleWechatUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-
-    if (!file.type.startsWith('image/')) {
-      alert('请选择图片文件')
-      return
-    }
-
-    setWechatUploading(true)
-
-    try {
-      const { compressAndConvertToBase64 } = await import('../utils/imageUtils')
-      const base64 = await compressAndConvertToBase64(file, 1920, 1080, 0.75)
-      const base64String = `data:image/jpeg;base64,${base64}`
-
-      setWechatBg(base64String)
-      await saveImage('wechat_bg', base64String)
-      window.dispatchEvent(new Event('wechatBackgroundUpdate'))
-    } catch (error) {
-      console.error('背景压缩失败:', error)
-      alert('图片处理失败，请重试')
-    } finally {
-      setWechatUploading(false)
-    }
-  }
-
-  // 删除微信背景
-  const handleRemoveWechat = async () => {
-    if (confirm('确定要删除微信背景吗？')) {
-      setWechatBg('')
-      await deleteFromIndexedDB('IMAGES', 'wechat_bg')
-      window.dispatchEvent(new Event('wechatBackgroundUpdate'))
-    }
-  }
-
-  // 上传备忘录背景
-  const handleMemoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-
-    if (!file.type.startsWith('image/')) {
-      alert('请选择图片文件')
-      return
-    }
-
-    setMemoUploading(true)
-
-    try {
-      const reader = new FileReader()
-      reader.onload = async (e) => {
-        const base64String = e.target?.result as string
-        setMemoBg(base64String)
-        await saveToIndexedDB('IMAGES', 'memo_bg', base64String)
-        window.dispatchEvent(new Event('memoBackgroundUpdate'))
-        setMemoUploading(false)
-      }
-      reader.onerror = () => {
-        alert('图片处理失败，请重试')
-        setMemoUploading(false)
-      }
-      reader.readAsDataURL(file)
-    } catch (error) {
-      alert('图片处理失败，请重试')
-      setMemoUploading(false)
-    }
-  }
-
-  // 删除备忘录背景
-  const handleRemoveMemo = async () => {
-    if (confirm('确定要删除备忘录背景吗？')) {
-      try {
-        await deleteFromIndexedDB('IMAGES', 'memo_bg')
-        setMemoBg('')
-        window.dispatchEvent(new Event('memoBackgroundUpdate'))
-      } catch (error) {
-        console.error('删除失败:', error)
-      }
-    }
-  }
-
-  // 上传气泡1背景
-  const handleBubble1Upload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-
-    if (!file.type.startsWith('image/')) {
-      alert('请选择图片文件')
-      return
-    }
-
-    setBubble1Uploading(true)
-
-    try {
-      const reader = new FileReader()
-      reader.onload = async (e) => {
-        const base64String = e.target?.result as string
-        setBubble1Bg(base64String)
-        await saveImage('desktop_bubble1_bg', base64String)
-        window.dispatchEvent(new Event('bubbleBackgroundUpdate'))
-        setBubble1Uploading(false)
-      }
-      reader.onerror = () => {
-        alert('图片处理失败，请重试')
-        setBubble1Uploading(false)
-      }
-      reader.readAsDataURL(file)
-    } catch (error) {
-      alert('图片处理失败，请重试')
-      setBubble1Uploading(false)
-    }
-  }
-
-  // 上传气泡2背景
-  const handleBubble2Upload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-
-    if (!file.type.startsWith('image/')) {
-      alert('请选择图片文件')
-      return
-    }
-
-    setBubble2Uploading(true)
-
-    try {
-      const reader = new FileReader()
-      reader.onload = async (e) => {
-        const base64String = e.target?.result as string
-        setBubble2Bg(base64String)
-        await saveImage('desktop_bubble2_bg', base64String)
-        window.dispatchEvent(new Event('bubbleBackgroundUpdate'))
-        setBubble2Uploading(false)
-      }
-      reader.onerror = () => {
-        alert('图片处理失败，请重试')
-        setBubble2Uploading(false)
-      }
-      reader.readAsDataURL(file)
-    } catch (error) {
-      alert('图片处理失败，请重试')
-      setBubble2Uploading(false)
-    }
-  }
-
-  // 删除气泡1背景
-  const handleRemoveBubble1 = async () => {
-    if (confirm('确定要删除气泡1背景吗？')) {
-      setBubble1Bg('')
-      await deleteFromIndexedDB('IMAGES', 'desktop_bubble1_bg')
-      window.dispatchEvent(new Event('bubbleBackgroundUpdate'))
-    }
-  }
-
-  // 删除气泡2背景
-  const handleRemoveBubble2 = async () => {
-    if (confirm('确定要删除气泡2背景吗？')) {
-      setBubble2Bg('')
-      await deleteFromIndexedDB('IMAGES', 'desktop_bubble2_bg')
-      window.dispatchEvent(new Event('bubbleBackgroundUpdate'))
-    }
-  }
+  const handleDesktopUpload = (e: React.ChangeEvent<HTMLInputElement>) => uploadBackground(e, 'desktop_bg', setDesktopBg, setDesktopUploading, 'desktopBackgroundUpdate')
+  const handleRemoveDesktop = () => removeBackground('desktop_bg', setDesktopBg, 'desktopBackgroundUpdate')
+  const handleMusicUpload = (e: React.ChangeEvent<HTMLInputElement>) => uploadBackground(e, 'music_bg', setMusicBg, setMusicUploading, 'musicBackgroundUpdate')
+  const handleRemoveMusic = () => removeBackground('music_bg', setMusicBg, 'musicBackgroundUpdate')
+  const handleWechatUpload = (e: React.ChangeEvent<HTMLInputElement>) => uploadBackground(e, 'wechat_bg', setWechatBg, setWechatUploading, 'wechatBackgroundUpdate')
+  const handleRemoveWechat = () => removeBackground('wechat_bg', setWechatBg, 'wechatBackgroundUpdate')
+  const handleMemoUpload = (e: React.ChangeEvent<HTMLInputElement>) => uploadBackground(e, 'memo_bg', setMemoBg, setMemoUploading, 'memoBackgroundUpdate')
+  const handleRemoveMemo = () => removeBackground('memo_bg', setMemoBg, 'memoBackgroundUpdate')
+  const handleBubble1Upload = (e: React.ChangeEvent<HTMLInputElement>) => uploadBackground(e, 'desktop_bubble1_bg', setBubble1Bg, setBubble1Uploading, 'bubbleBackgroundUpdate')
+  const handleRemoveBubble1 = () => removeBackground('desktop_bubble1_bg', setBubble1Bg, 'bubbleBackgroundUpdate')
+  const handleBubble2Upload = (e: React.ChangeEvent<HTMLInputElement>) => uploadBackground(e, 'desktop_bubble2_bg', setBubble2Bg, setBubble2Uploading, 'bubbleBackgroundUpdate')
+  const handleRemoveBubble2 = () => removeBackground('desktop_bubble2_bg', setBubble2Bg, 'bubbleBackgroundUpdate')
 
   return (
     <div className="h-screen flex flex-col bg-[#f5f5f5] relative overflow-hidden font-sans soft-page-enter">
@@ -378,14 +170,11 @@ const BackgroundCustomizer = () => {
                   input.onchange = async (e) => {
                     const file = (e.target as HTMLInputElement).files?.[0]
                     if (file) {
-                      const reader = new FileReader()
-                      reader.onload = async (event) => {
-                        const dataUrl = event.target?.result as string
-                        setGlobalBg(dataUrl)
+                      try {
+                        const dataUrl = await readImageUpload(file)
                         await saveUIIcon('global-background', dataUrl)
-                        window.dispatchEvent(new Event('uiIconsChanged'))
-                      }
-                      reader.readAsDataURL(file)
+                        setGlobalBg(dataUrl)
+                      } catch (error) { alert('背景保存失败，原设置已保留') }
                     }
                   }
                   input.click()
@@ -398,8 +187,8 @@ const BackgroundCustomizer = () => {
                 <button
                   onClick={async () => {
                     if (confirm('确定要删除全局背景吗？')) {
-                      setGlobalBg('')
                       await deleteUIIcon('global-background')
+                      setGlobalBg('')
                       window.dispatchEvent(new Event('uiIconsChanged'))
                     }
                   }}

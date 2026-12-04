@@ -27,6 +27,12 @@ if (typeof window !== 'undefined') window.addEventListener('storage', event => {
 let loadPromise: Promise<Emoji[]> | null = null
 let useCounts: Record<string, number> = {}
 let countWrites: Promise<void> = Promise.resolve()
+let libraryWrites: Promise<void> = Promise.resolve()
+function mutateLibrary<T>(operation: () => Promise<T>): Promise<T> {
+  const result = libraryWrites.then(operation, operation)
+  libraryWrites = result.then(() => {}, () => {})
+  return result
+}
 
 // 用于缓存数据，减少IndexedDB访问
 let emojiCache: Emoji[] | null = null
@@ -64,7 +70,7 @@ async function loadEmojis(): Promise<Emoji[]> {
     // 🔥 优先从 IndexedDB 读取（支持大文件）
     if (IDB.isIndexedDBAvailable()) {
       const data = await IDB.getItem<Emoji[]>(STORAGE_KEY)
-      if (data && Array.isArray(data) && data.length > 0) {
+      if (Array.isArray(data)) {
         console.log('✅ 从IndexedDB读取表情包:', data.length, '个')
         emojiCache = data
         return emojiCache
@@ -79,7 +85,7 @@ async function loadEmojis(): Promise<Emoji[]> {
         if (Array.isArray(result) && result.length > 0) {
           console.log('📦 从localStorage迁移表情包:', result.length, '个')
           emojiCache = result
-          
+
           // 迁移到 IndexedDB
           if (IDB.isIndexedDBAvailable()) {
             try {
@@ -92,7 +98,7 @@ async function loadEmojis(): Promise<Emoji[]> {
               console.warn('⚠️ 迁移到IndexedDB失败:', err)
             }
           }
-          
+
           return result
         }
       } catch (parseError) {
@@ -149,20 +155,20 @@ export async function saveEmojis(emojis: Emoji[]): Promise<boolean> {
         throw lsError
       }
     }
-    
+
     // 更新缓存
     emojiCache = emojis
     notifyLibraryChanged()
-    
+
     return true
   } catch (error) {
     console.error('❌ 保存表情包失败:', error)
-    
+
     // 如果是配额超出错误，给出更明确的提示
     if (error instanceof Error && error.message.includes('存储空间不足')) {
       throw error
     }
-    
+
     return false
   }
 }
@@ -171,49 +177,53 @@ export async function saveEmojis(emojis: Emoji[]): Promise<boolean> {
  * 添加表情包
  */
 export async function addEmoji(emoji: Omit<Emoji, 'id' | 'addTime' | 'useCount'>): Promise<Emoji> {
-  const emojis = await getEmojis()
-  const newEmoji: Emoji = {
-    ...emoji,
-    id: generateUniqueId(),
-    addTime: new Date().toISOString(),
-    useCount: 0
-  }
-  
-  emojis.push(newEmoji)
-  await saveEmojis(emojis)
-  
-  return newEmoji
+  return mutateLibrary(async () => {
+    const emojis = [...await getEmojis()]
+    const newEmoji: Emoji = {
+      ...emoji,
+      id: generateUniqueId(),
+      addTime: new Date().toISOString(),
+      useCount: 0
+    }
+
+    emojis.push(newEmoji)
+    if (!await saveEmojis(emojis)) throw new Error('表情包保存失败，原数据未更改')
+
+    return newEmoji
+  })
 }
 
 /**
  * 批量添加表情包（带标签）
  */
-export async function addEmojisWithTag(emojiDataList: Array<{url: string, name: string, description: string}>, tag: string): Promise<number> {
-  const emojis = await getEmojis()
-  const existingUrls = new Set(emojis.map(e => e.url))
-  let addedCount = 0
-  
-  for (let i = 0; i < emojiDataList.length; i++) {
-    const data = emojiDataList[i]
-    // 跳过已存在的URL
-    if (existingUrls.has(data.url)) continue
-    
-    const newEmoji: Emoji = {
-      id: generateUniqueId(),
-      url: data.url,
-      name: data.name,
-      description: data.description,
-      addTime: new Date().toISOString(),
-      useCount: 0,
-      tag: tag || undefined
+export async function addEmojisWithTag(emojiDataList: Array<{url: string, name: string, description: string, tag?: string}>, tag: string): Promise<number> {
+  return mutateLibrary(async () => {
+    const emojis = [...await getEmojis()]
+    const existingUrls = new Set(emojis.map(e => e.url))
+    let addedCount = 0
+
+    for (let i = 0; i < emojiDataList.length; i++) {
+      const data = emojiDataList[i]
+      // 跳过已存在的URL
+      if (existingUrls.has(data.url)) continue
+
+      const newEmoji: Emoji = {
+        id: generateUniqueId(),
+        url: data.url,
+        name: data.name,
+        description: data.description,
+        addTime: new Date().toISOString(),
+        useCount: 0,
+        tag: tag || data.tag || undefined
+      }
+      emojis.push(newEmoji)
+      existingUrls.add(data.url)
+      addedCount++
     }
-    emojis.push(newEmoji)
-    existingUrls.add(data.url)
-    addedCount++
-  }
-  
-  await saveEmojis(emojis)
-  return addedCount
+
+    if (!await saveEmojis(emojis)) throw new Error('表情包保存失败，原数据未更改')
+    return addedCount
+  })
 }
 
 /**
@@ -232,55 +242,58 @@ export async function getAllTags(): Promise<string[]> {
  * 更新表情包标签
  */
 export async function updateEmojiTag(id: number, tag: string | undefined): Promise<boolean> {
-  try {
-    const emojis = await getEmojis()
-    const emoji = emojis.find(e => e.id === id)
-    if (emoji) {
-      emoji.tag = tag
-      await saveEmojis(emojis)
-      return true
+  return mutateLibrary(async () => {
+    try {
+      const emojis = (await getEmojis()).map(emoji => ({ ...emoji }))
+      const emoji = emojis.find(e => e.id === id)
+      if (emoji) {
+        emoji.tag = tag
+        return await saveEmojis(emojis)
+      }
+      return false
+    } catch (error) {
+      console.error('更新表情包标签失败:', error)
+      return false
     }
-    return false
-  } catch (error) {
-    console.error('更新表情包标签失败:', error)
-    return false
-  }
+  })
 }
 
 /**
  * 删除表情包
  */
 export async function deleteEmoji(id: number): Promise<boolean> {
-  try {
-    const emojis = await getEmojis()
-    const filtered = emojis.filter(e => e.id !== id)
-    await saveEmojis(filtered)
-    return true
-  } catch (error) {
-    console.error('删除表情包失败:', error)
-    return false
-  }
+  return mutateLibrary(async () => {
+    try {
+      const emojis = await getEmojis()
+      const filtered = emojis.filter(e => e.id !== id)
+      return await saveEmojis(filtered)
+    } catch (error) {
+      console.error('删除表情包失败:', error)
+      return false
+    }
+  })
 }
 
 /**
  * 更新表情包
  */
 export async function updateEmoji(id: number, updates: Partial<Pick<Emoji, 'name' | 'description' | 'url'>>): Promise<boolean> {
-  try {
-    const emojis = await getEmojis()
-    const emoji = emojis.find(e => e.id === id)
-    if (emoji) {
-      if (updates.name !== undefined) emoji.name = updates.name
-      if (updates.description !== undefined) emoji.description = updates.description
-      if (updates.url !== undefined) emoji.url = updates.url
-      await saveEmojis(emojis)
-      return true
+  return mutateLibrary(async () => {
+    try {
+      const emojis = (await getEmojis()).map(emoji => ({ ...emoji }))
+      const emoji = emojis.find(e => e.id === id)
+      if (emoji) {
+        if (updates.name !== undefined) emoji.name = updates.name
+        if (updates.description !== undefined) emoji.description = updates.description
+        if (updates.url !== undefined) emoji.url = updates.url
+        return await saveEmojis(emojis)
+      }
+      return false
+    } catch (error) {
+      console.error('更新表情包失败:', error)
+      return false
     }
-    return false
-  } catch (error) {
-    console.error('更新表情包失败:', error)
-    return false
-  }
+  })
 }
 
 /**
@@ -319,118 +332,103 @@ export async function exportEmojis(): Promise<string> {
 /**
  * 导入表情包数据
  */
+type ImportedEmoji = Omit<Emoji, 'id' | 'addTime' | 'useCount'> & Partial<Pick<Emoji, 'id' | 'addTime' | 'useCount'>>
+export function parseEmojiImport(jsonData: string): ImportedEmoji[] {
+  const parsed = JSON.parse(jsonData)
+  const rows = Array.isArray(parsed) ? parsed : parsed?.emojis
+  if (!Array.isArray(rows)) throw new Error('导入文件需要数组或包含emojis字段的对象')
+  const text = (...values: unknown[]) => values.find((value): value is string => typeof value === 'string' && !!value.trim())?.trim()
+  return rows.flatMap((item, index) => {
+    if (!item || typeof item !== 'object') return []
+    const url = text(item.url, item.file, item.image, item.src)
+    if (!url || !/^(https?:\/\/|data:image\/)/i.test(url)) return []
+    const name = text(item.name, item.title) || `表情${index + 1}`
+    const tag = text(item.tag, item.category)
+    return [{ url, name, description: text(item.description, item.desc) || name,
+      ...(tag ? { tag } : {}),
+      ...(Number.isSafeInteger(item.id) && item.id > 0 ? { id: item.id } : {}),
+      ...(typeof item.addTime === 'string' && Number.isFinite(Date.parse(item.addTime)) ? { addTime: item.addTime } : {}),
+      ...(Number.isSafeInteger(item.useCount) && item.useCount >= 0 ? { useCount: item.useCount } : {}) }]
+  })
+}
+
 export async function importEmojis(
   jsonData: string,
   replaceMode: boolean = false
 ): Promise<{ success: boolean; count: number; message: string }> {
-  try {
-    const importData = JSON.parse(jsonData)
-    
-    // 支持多种格式
-    let emojisToImport: any[]
-    
-    if (Array.isArray(importData)) {
-      // 格式1: 直接是数组 [{url, name, description}, ...]
-      emojisToImport = importData
-    } else if (importData.emojis && Array.isArray(importData.emojis)) {
-      // 格式2: {emojis: [...]}
-      emojisToImport = importData.emojis
-    } else {
-      return { success: false, count: 0, message: '导入文件格式不正确，需要数组或包含emojis字段的对象' }
-    }
-    
-    // 转换为标准格式
-    const standardEmojis: Emoji[] = emojisToImport.map((item, index) => ({
-      id: item.id || generateUniqueId(),
-      url: item.url || item.file || item.image || item.src || '',
-      name: item.name || item.title || `表情${index + 1}`,
-      description: item.description || item.desc || item.name || item.title || `表情${index + 1}`,
-      addTime: item.addTime || new Date().toISOString(),
-      useCount: item.useCount || 0,
-      tag: item.tag || item.category || undefined  // 支持导入标签
-    })).filter(e => e.url) // 过滤掉没有url的
-    
-    if (standardEmojis.length === 0) {
-      return { success: false, count: 0, message: '没有找到有效的表情包数据' }
-    }
-    
-    let finalEmojis: Emoji[]
-    let actualImported = 0
-    let originalCount = 0
-    
-    if (replaceMode) {
-      finalEmojis = standardEmojis
-      actualImported = finalEmojis.length
-    } else {
-      const currentEmojis = await getEmojis()
-      originalCount = currentEmojis.length
-      
-      // 合并去重
-      const mergedEmojis = [...currentEmojis, ...standardEmojis]
-      const uniqueEmojis: Emoji[] = []
-      const urlSet = new Set<string>()
-      
-      mergedEmojis.forEach(emoji => {
-        if (!urlSet.has(emoji.url)) {
-          urlSet.add(emoji.url)
-          uniqueEmojis.push(emoji)
-        }
-      })
-      
-      finalEmojis = uniqueEmojis
-      actualImported = finalEmojis.length - originalCount
-    }
-    
-    const saved = await saveEmojis(finalEmojis)
-    
-    if (saved) {
-      const modeText = replaceMode ? '替换导入' : '追加导入'
-      return {
-        success: true,
-        count: actualImported,
-        message: `✅ 成功${modeText} ${actualImported} 个表情包！\n\n${replaceMode ? '' : `原有: ${originalCount} 个\n`}总计: ${finalEmojis.length} 个`
+  return mutateLibrary(async () => {
+    try {
+      const rows = parseEmojiImport(jsonData)
+      if (!rows.length) return { success: false, count: 0, message: '没有找到有效的表情包数据' }
+      const current = await getEmojis()
+      const originalCount = current.length
+      const finalEmojis: Emoji[] = replaceMode ? [] : [...current]
+      const urls = new Set(finalEmojis.map(emoji => emoji.url))
+      // Imported libraries often reuse small numeric IDs; ids identify selections and usage counts.
+      const ids = new Set(current.map(emoji => emoji.id))
+      let actualImported = 0
+      for (const row of rows) {
+        if (urls.has(row.url)) continue
+        let id = row.id
+        if (!id || ids.has(id)) { do { id = generateUniqueId() } while (ids.has(id)) }
+        ids.add(id); urls.add(row.url)
+        finalEmojis.push({ ...row, id, addTime: row.addTime || new Date().toISOString(), useCount: row.useCount || 0 })
+        actualImported++
       }
-    } else {
-      return { success: false, count: 0, message: '保存失败' }
+
+      const saved = await saveEmojis(finalEmojis)
+
+      if (saved) {
+        const modeText = replaceMode ? '替换导入' : '追加导入'
+        return {
+          success: true,
+          count: actualImported,
+          message: `✅ 成功${modeText} ${actualImported} 个表情包！\n\n${replaceMode ? '' : `原有: ${originalCount} 个\n`}总计: ${finalEmojis.length} 个`
+        }
+      } else {
+        return { success: false, count: 0, message: '保存失败' }
+      }
+    } catch (error) {
+      console.error('导入错误:', error)
+      return {
+        success: false,
+        count: 0,
+        message: `导入失败：${error instanceof Error ? error.message : '未知错误'}`
+      }
     }
-  } catch (error) {
-    console.error('导入错误:', error)
-    return {
-      success: false,
-      count: 0,
-      message: `导入失败：${error instanceof Error ? error.message : '未知错误'}`
-    }
-  }
+  })
 }
 
 /**
  * 清空所有表情包
  */
 export async function clearAllEmojis(): Promise<boolean> {
-  try {
-    // 尝试从IndexedDB删除
-    if (IDB.isIndexedDBAvailable()) {
-      await countWrites.catch(() => {})
-      await IDB.removeItem(STORAGE_KEY)
-      await IDB.removeItem(USE_COUNTS_KEY)
-      console.log('已清空IndexedDB中的表情包')
-    }
+  return mutateLibrary(async () => {
+    try {
+      // 尝试从IndexedDB删除
+      if (IDB.isIndexedDBAvailable()) {
+        await countWrites.catch(() => {})
+        await IDB.removeItem(STORAGE_KEY)
+        await IDB.removeItem(USE_COUNTS_KEY)
+        console.log('已清空IndexedDB中的表情包')
+      }
 
-    // 同时清除localStorage（兼容性处理）
-    localStorage.removeItem(STORAGE_KEY)
-    localStorage.removeItem(USE_COUNTS_KEY)
-    useCounts = {}
-    console.log('已清空localStorage中的表情包')
-    
-    // 清除缓存（设为null而不是空数组，下次会重新加载）
-    emojiCache = null
-    notifyLibraryChanged()
-    
-    return true
-  } catch (error) {
-    console.error('清空表情包失败:', error)
-    return false
-  }
+      // 同时清除localStorage（兼容性处理）
+      localStorage.removeItem(STORAGE_KEY)
+      localStorage.removeItem(USE_COUNTS_KEY)
+      useCounts = {}
+      console.log('已清空localStorage中的表情包')
+
+      // 清除缓存（设为null而不是空数组，下次会重新加载）
+      emojiCache = null
+      notifyLibraryChanged()
+
+      return true
+    } catch (error) {
+      console.error('清空表情包失败:', error)
+      return false
+    }
+  })
 }
 
 /**
@@ -442,7 +440,7 @@ export async function getStorageInfo(): Promise<{ count: number; estimatedSize: 
     const jsonString = JSON.stringify(emojis)
     const sizeInBytes = new Blob([jsonString]).size
     const sizeInMB = (sizeInBytes / (1024 * 1024)).toFixed(2)
-    
+
     return {
       count: emojis.length,
       estimatedSize: `${sizeInMB} MB`

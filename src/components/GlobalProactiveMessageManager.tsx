@@ -5,7 +5,8 @@
 
 import { useEffect, useRef } from 'react'
 import { characterService } from '../services/characterService'
-import { loadMessages, addMessage as saveMessageToStorage, saveMessages } from '../utils/simpleMessageManager'
+import { loadMessages, ensureMessagesLoaded, addMessage as saveMessageToStorage, saveMessages } from '../utils/simpleMessageManager'
+import { getCurrentAccountId } from '../utils/accountManager'
 import { getApiSettings, callAIApi, buildSystemPrompt } from '../utils/chatApi'
 import { getRecentMessages, convertToApiMessages, parseAIMessages, createMessage } from '../utils/messageUtils'
 import { summaryApiService } from '../services/summaryApiService'
@@ -60,12 +61,14 @@ interface ProactiveMessageSettings {
 
 interface CharacterTimerState {
   lastUserMessageTime: number
-  hasTriggered: boolean
+  lastCheckTime: number
 }
 
 const GlobalProactiveMessageManager = () => {
   // 记录每个角色的状态
   const characterStatesRef = useRef<Record<string, CharacterTimerState>>({})
+  const checksInFlight = useRef(new Set<string>())
+  const activityVersion = useRef(0)
   const timerRef = useRef<number | null>(null)
   const isInitializedRef = useRef<boolean>(false)
 
@@ -114,7 +117,7 @@ const GlobalProactiveMessageManager = () => {
 只回复"是"或"否"。`
 
       // 获取最近50条对话历史
-      const messages = loadMessages(chatId)
+      const messages = await ensureMessagesLoaded(chatId)
       const recentMessages = getRecentMessages(messages, chatId, 50)
       const apiMessages = convertToApiMessages(recentMessages)
       
@@ -151,13 +154,16 @@ const GlobalProactiveMessageManager = () => {
    * AI主动发送消息
    */
   const sendProactiveMessage = async (chatId: string) => {
+    const requestAccount = getCurrentAccountId()
+    const version = activityVersion.current
     try {
       const character = characterService.getById(chatId)
       if (!character) return
 
       Logger.info(`[全局主动发消息] 💬 ${character.nickname} - 准备发送主动消息...`)
 
-      const messages = loadMessages(chatId)
+      const messages = await ensureMessagesLoaded(chatId)
+      if (requestAccount !== getCurrentAccountId() || version !== activityVersion.current || !getSettings(chatId).enabled) return
       const apiSettings = getApiSettings()
       if (!apiSettings) {
         Logger.error(`[全局主动发消息] ${character.nickname} - API设置不存在`)
@@ -212,14 +218,16 @@ const GlobalProactiveMessageManager = () => {
         content: '(现在主动发消息给对方，根据你的性格和之前的对话自然地开启话题)'
       })
 
+      if (requestAccount !== getCurrentAccountId() || version !== activityVersion.current || !getSettings(chatId).enabled) return
       const response = await callAIApi(apiMessages, apiSettings)
+      if (requestAccount !== getCurrentAccountId() || version !== activityVersion.current || !getSettings(chatId).enabled || !characterService.getById(chatId)) return
       console.log(`🤖 [全局主动发消息] AI原始回复:`, response.content)
       
       const aiMessagesList = parseAIMessages(response.content)
       console.log(`🤖 [全局主动发消息] 解析后消息数量: ${aiMessagesList.length}`, aiMessagesList)
 
       // 🔥 使用commandHandlers处理AI消息（支持照片、语音等指令）
-      let currentMessages = loadMessages(chatId)
+      let currentMessages = await ensureMessagesLoaded(chatId)
       
       // 模拟setMessages函数
       const setMessages = (updater: (prev: Message[]) => Message[]) => {
@@ -231,6 +239,7 @@ const GlobalProactiveMessageManager = () => {
 
       // 处理每条AI消息
       for (let messageContent of aiMessagesList) {
+        if (requestAccount !== getCurrentAccountId() || version !== activityVersion.current) return
         console.log(`💬 [全局主动发消息] ${character.nickname} - 处理消息: ${messageContent.substring(0, 50)}...`)
         
         let isCommand = false
@@ -312,75 +321,85 @@ const GlobalProactiveMessageManager = () => {
    * 检查单个角色是否需要触发主动消息
    */
   const checkCharacter = async (chatId: string) => {
-    // 🔥 先检查角色是否存在
-    const character = characterService.getById(chatId)
-    if (!character) {
-      // 角色不存在，静默跳过，不打印日志避免刷屏
-      return
-    }
-
-    const settings = getSettings(chatId)
-    if (!settings.enabled) return
-
-    // 初始化状态
-    if (!characterStatesRef.current[chatId]) {
-      const messages = loadMessages(chatId)
-      const lastUserMessage = [...messages].reverse().find(m => m.type === 'sent')
-      
-      characterStatesRef.current[chatId] = {
-        lastUserMessageTime: lastUserMessage?.timestamp || 0,
-        hasTriggered: false
+    if (checksInFlight.current.has(chatId)) return
+    checksInFlight.current.add(chatId)
+    const requestAccount = getCurrentAccountId()
+    const version = activityVersion.current
+    try {
+      // 🔥 先检查角色是否存在
+      const character = characterService.getById(chatId)
+      if (!character) {
+        // 角色不存在，静默跳过，不打印日志避免刷屏
+        return
       }
+
+      const settings = getSettings(chatId)
+      if (!settings.enabled) return
+
+      // 初始化状态
+      if (!characterStatesRef.current[chatId]) {
+        const messages = await ensureMessagesLoaded(chatId)
+        if (requestAccount !== getCurrentAccountId() || version !== activityVersion.current) return
+        const lastUserMessage = [...messages].reverse().find(m => m.type === 'sent')
       
-      if (lastUserMessage?.timestamp) {
-        const timeStr = new Date(lastUserMessage.timestamp).toLocaleTimeString('zh-CN')
-        Logger.info(`[全局主动发消息] 初始化 ${character.nickname} - 最后消息时间: ${timeStr}`)
-      }
-    }
-
-    const state = characterStatesRef.current[chatId]
-    
-    // 如果未初始化，跳过
-    if (state.lastUserMessageTime === 0) {
-      Logger.info(`[全局主动发消息] ⏭️ ${character.nickname} - 未初始化，跳过`)
-      return
-    }
-
-    const now = Date.now()
-    const timeSinceLastMessage = now - state.lastUserMessageTime
-    const intervalMs = settings.interval * 60 * 1000
-    const minutesPassed = Math.floor(timeSinceLastMessage / 60000)
-    const secondsPassed = Math.floor(timeSinceLastMessage / 1000)
-
-    Logger.info(`[全局主动发消息] 🔍 ${character.nickname} - 检查: 已过${minutesPassed}分${secondsPassed % 60}秒 / 设定${settings.interval}分钟`)
-
-    // 只有时间到了才处理
-    if (timeSinceLastMessage >= intervalMs) {
-      Logger.info(`[全局主动发消息] ⏰ ${character.nickname} - ✅ 时间到了(${minutesPassed}分钟)`)
-
-      if (settings.mode === 'thinking') {
-        // AI思考模式
-        const shouldSend = await thinkAboutSending(chatId)
-        
-        if (shouldSend) {
-          await sendProactiveMessage(chatId)
-          // 🔥 发送后重置时间，继续下个周期的思考
-          state.lastUserMessageTime = Date.now()
-          state.hasTriggered = false
-          Logger.info(`[全局主动发消息] 🔄 ${character.nickname} - 已发送，${settings.interval}分钟后继续思考`)
-        } else {
-          // 不发送，更新检查时间
-          state.lastUserMessageTime = Date.now()
-          Logger.info(`[全局主动发消息] ⏭️ ${character.nickname} - 不发送，${settings.interval}分钟后再次思考`)
+        characterStatesRef.current[chatId] = {
+          lastUserMessageTime: lastUserMessage?.timestamp || 0,
+          lastCheckTime: lastUserMessage?.timestamp || 0
         }
-      } else {
-        // 固定模式：直接发送
-        await sendProactiveMessage(chatId)
-        // 🔥 发送后重置时间，继续下个周期
-        state.lastUserMessageTime = Date.now()
-        state.hasTriggered = false
-        Logger.info(`[全局主动发消息] 🔄 ${character.nickname} - 已发送，${settings.interval}分钟后继续发送`)
+      
+        if (lastUserMessage?.timestamp) {
+          const timeStr = new Date(lastUserMessage.timestamp).toLocaleTimeString('zh-CN')
+          Logger.info(`[全局主动发消息] 初始化 ${character.nickname} - 最后消息时间: ${timeStr}`)
+        }
       }
+
+      const state = characterStatesRef.current[chatId]
+    
+      // 如果未初始化，跳过
+      if (state.lastUserMessageTime === 0) {
+        Logger.info(`[全局主动发消息] ⏭️ ${character.nickname} - 未初始化，跳过`)
+        return
+      }
+
+      const now = Date.now()
+      const timeSinceLastMessage = now - Math.max(state.lastUserMessageTime, state.lastCheckTime)
+      const intervalMs = settings.interval * 60 * 1000
+      const minutesPassed = Math.floor(timeSinceLastMessage / 60000)
+      const secondsPassed = Math.floor(timeSinceLastMessage / 1000)
+
+      Logger.info(`[全局主动发消息] 🔍 ${character.nickname} - 检查: 已过${minutesPassed}分${secondsPassed % 60}秒 / 设定${settings.interval}分钟`)
+
+      // 只有时间到了才处理
+      if (timeSinceLastMessage >= intervalMs) {
+        Logger.info(`[全局主动发消息] ⏰ ${character.nickname} - ✅ 时间到了(${minutesPassed}分钟)`)
+
+        if (settings.mode === 'thinking') {
+          // AI思考模式
+          const shouldSend = await thinkAboutSending(chatId)
+          if (requestAccount !== getCurrentAccountId() || version !== activityVersion.current) return
+        
+          if (shouldSend) {
+            await sendProactiveMessage(chatId)
+            // 🔥 发送后重置时间，继续下个周期的思考
+            state.lastCheckTime = Date.now()
+            Logger.info(`[全局主动发消息] 🔄 ${character.nickname} - 已发送，${settings.interval}分钟后继续思考`)
+          } else {
+            // 不发送，更新检查时间
+            state.lastCheckTime = Date.now()
+            Logger.info(`[全局主动发消息] ⏭️ ${character.nickname} - 不发送，${settings.interval}分钟后再次思考`)
+          }
+        } else {
+          // 固定模式：直接发送
+          await sendProactiveMessage(chatId)
+          // 🔥 发送后重置时间，继续下个周期
+          state.lastCheckTime = Date.now()
+          Logger.info(`[全局主动发消息] 🔄 ${character.nickname} - 已发送，${settings.interval}分钟后继续发送`)
+        }
+      }
+    } catch (error) {
+      Logger.error('[全局主动发消息] 检查失败:', error)
+    } finally {
+      checksInFlight.current.delete(chatId)
     }
   }
 
@@ -408,7 +427,7 @@ const GlobalProactiveMessageManager = () => {
         if (!state || lastUserMessage.timestamp !== state.lastUserMessageTime) {
           characterStatesRef.current[chatId] = {
             lastUserMessageTime: lastUserMessage.timestamp,
-            hasTriggered: false
+            lastCheckTime: lastUserMessage.timestamp
           }
           
           Logger.info(`[全局主动发消息] 📬 ${character.nickname} - 收到用户新消息，重置计时器`)
@@ -417,9 +436,15 @@ const GlobalProactiveMessageManager = () => {
     }
 
     window.addEventListener('chat-message-saved', handleMessageSaved as EventListener)
+    const invalidate = () => { activityVersion.current++; characterStatesRef.current = {} }
+    window.addEventListener('accountSwitched', invalidate)
+    window.addEventListener('character-deleted', invalidate)
     
     return () => {
       window.removeEventListener('chat-message-saved', handleMessageSaved as EventListener)
+      window.removeEventListener('accountSwitched', invalidate)
+      window.removeEventListener('character-deleted', invalidate)
+      invalidate()
     }
   }, [])
 

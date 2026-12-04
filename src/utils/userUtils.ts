@@ -6,6 +6,7 @@ import { getStoredUserProfileJSON, initializeUserProfile, saveStoredUserProfile 
 import { trackNicknameChange, trackSignatureChange, getUserInfoChangeHistory } from './userInfoChangeTracker'
 import { getUserAvatar, getAccountAvatar } from './avatarStorage'
 import { isMainAccount, getCurrentAccount } from './accountManager'
+import { getMasks } from './maskManager'
 
 
 export interface UserInfo {
@@ -109,8 +110,15 @@ export const hasUserAvatar = (): boolean => {
  * 获取当前账号的用户名（同步，考虑小号）
  * 拍一拍等需要同步获取用户名的场景使用
  */
-export const getCurrentUserName = (): string => {
+export const getCurrentUserName = (chatId?: string): string => {
   if (isMainAccount()) {
+    if (chatId) {
+      try {
+        const settings = JSON.parse(localStorage.getItem(`chat_settings_${chatId}`) || '{}')
+        const mask = settings.useMask ? getMasks().find(item => item.id === settings.maskId) : undefined
+        if (mask) return mask.nickname || mask.realName || '用户'
+      } catch (error) { console.warn('聊天面具设置无法读取，使用当前账号名称:', error) }
+    }
     const userInfo = getUserInfo()
     return userInfo.nickname || userInfo.realName || '用户'
   }

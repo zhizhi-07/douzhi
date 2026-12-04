@@ -1,3 +1,4 @@
+import { featureAvailability } from '../config/featureAvailability'
 /**
  * 自定义提示词设置页面
  * 允许用户自定义私聊系统提示词
@@ -40,7 +41,7 @@ const DEFAULT_PROMPT_MODULES: PromptModules = {
 - [状态:在哪|服装:穿什么|心理:想什么|动作:做什么] — 更新状态
 - [网名:xxx] — 修改网名
 - [个性签名:xxx] — 修改签名
-- [换头像:用户头像] / [换头像:图片:消息ID] — 换头像（用对方头像/用对方发的图片）
+${featureAvailability.aiAvatarChange ? '- [换头像:用户头像] / [换头像:图片:消息ID] — 换头像（用对方头像/用对方发的图片）' : ''}
 - [撤回消息:内容:理由] — 撤回消息
 - [引用:关键词 回复:内容] — 引用回复，如[引用:吃饭了吗 回复:吃了呀，你呢]
 - [随笔:内容] — 记录随笔

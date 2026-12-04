@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { Link, Routes, Route, useLocation } from 'react-router-dom'
+import { Link, Routes, Route, Navigate, useLocation } from 'react-router-dom'
+import { featureAvailability } from './config/featureAvailability'
 import { getAllUIIcons } from './utils/iconStorage'
 import DynamicIsland from './components/DynamicIsland'
 import { useMusicPlayer } from './context/MusicPlayerContext'
@@ -725,7 +726,7 @@ function App() {
           <Route path="/global-memory" element={<UnifiedMemory />} />
           <Route path="/global-memory-old" element={<GlobalMemory />} />
           <Route path="/bubble-editor" element={<BubbleEditor />} />
-          <Route path="/theatre" element={<TheatreApp />} />
+          <Route path="/theatre" element={featureAvailability.desktopTheatre ? <TheatreApp /> : <Navigate to="/" replace />} />
           <Route path="/game-list" element={<GameList />} />
           <Route path="/calendar" element={<Calendar />} />
           <Route path="/role-swap" element={<RoleSwap />} />

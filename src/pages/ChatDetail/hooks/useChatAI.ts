@@ -230,9 +230,9 @@ export const useChatAI = (
       let lorebookContextText = ''
       let memoryContextText = ''
       
-      // 🔥 修复：使用 React 状态中的 messages，确保包含最新的用户消息
-      // 而不是从存储重新加载（IndexedDB 写入可能有延迟）
-      const allMessages = messages
+      // 等待在途写入，提示词也需要完整历史中的旧总结，而非UI分页切片。
+      const allMessages = await ensureMessagesLoaded(chatId)
+      if (!isCurrentRequest()) return
       
       // 检查最后一条消息的场景模式（优先使用强制指定的模式）
       const currentSceneMode = forceSceneMode || (allMessages.filter(m => m.type === 'sent').pop()?.sceneMode || 'online')
@@ -282,7 +282,7 @@ export const useChatAI = (
           // 🔥 线下模式也传递面具信息
           systemPrompt = await buildOfflinePrompt(character, userName, maskInfo)
         } else {
-          systemPrompt = await buildSystemPrompt(character, userName, messages, enableTheatreCardsForPrompt, characterIndependenceEnabled, enableHtmlTheatreForPrompt, maskInfo, htmlTheatreModeForPrompt, gomokuGameActive)
+          systemPrompt = await buildSystemPrompt(character, userName, allMessages, enableTheatreCardsForPrompt, characterIndependenceEnabled, enableHtmlTheatreForPrompt, maskInfo, htmlTheatreModeForPrompt, gomokuGameActive)
         }
         console.log('🔥🔥🔥 [useChatAI] 系统提示词构建完成，长度:', systemPrompt.length)
       } catch (err) {
@@ -472,7 +472,6 @@ export const useChatAI = (
       
       // 🔥 关键修复：AI应该读取所有消息，而不是只读当前显示的分页消息
       // 从 IndexedDB 读取所有消息，而不是从缓存读取
-      const { ensureMessagesLoaded } = await import('../../../utils/simpleMessageManager')
       const currentMessages = await ensureMessagesLoaded(chatId)
       
       // 🔥 线下模式使用独立的消息条数设置
@@ -501,7 +500,7 @@ export const useChatAI = (
       // 🔥 获取今天的状态/行程记录，注入到消息流中
       const statusRecords: StatusRecord[] = character ? getScheduleHistory(character.id) : []
       
-      // 🔥 线下模式只读取线下消息，线上模式只读取线上消息
+      // 两种场景共享经历，仅按场景标注来源。
       const isOfflineMode = currentSceneMode === 'offline'
       let apiMessages = convertToApiMessages(recentMessages, hideTheatreHistory, true, statusRecords, isOfflineMode)
       

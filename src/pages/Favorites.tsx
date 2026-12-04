@@ -10,6 +10,7 @@ import { getFavorites, deleteFavorite, formatMessageContent, type FavoriteItem }
 import { getUserInfo } from '../utils/userUtils'
 import type { Message } from '../types/chat'
 import TheatreMessage from '../components/TheatreMessage'
+import SafeHtml from '../components/SafeHtml'
 
 const Favorites = () => {
   const navigate = useNavigate()
@@ -80,6 +81,7 @@ const Favorites = () => {
     const isSent = msg.type === 'sent'
     const isSystem = msg.type === 'system'
     const isTheatre = msg.messageType === 'theatre' && msg.theatre
+    const isHtml = msg.messageType === 'theatre-html'
 
     return (
       <div className="w-full">
@@ -98,6 +100,11 @@ const Favorites = () => {
             <span className="text-xs text-gray-400 bg-black/5 px-3 py-1 rounded-full max-w-[80%] text-center">
               {formatMessageContent(msg)}
             </span>
+          </div>
+        ) : isHtml ? (
+          <div className={`my-3 max-w-[85%] ${isSent ? 'ml-auto' : ''}`}>
+            <SafeHtml html={msg.content || ''} />
+            <div className="text-[10px] text-gray-400 mt-1">{msg.time}</div>
           </div>
         ) : isTheatre ? (
           /* 小剧场消息 - 直接渲染卡片，不放在气泡里 */

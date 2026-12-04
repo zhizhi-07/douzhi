@@ -1,3 +1,4 @@
+import { featureAvailability } from '../../../config/featureAvailability'
 import { ensureMessagesLoaded } from '../../../utils/simpleMessageManager'
 import { settleTransfer } from '../../../utils/walletMessages'
 /**
@@ -2335,6 +2336,12 @@ export const aiMemoHandler: CommandHandler = {
 export const changeAvatarHandler: CommandHandler = {
   pattern: /[\[【]换头像[:\：](.+?)[\]】]/,
   handler: async (match, content, { character, setMessages, chatId, messages, refreshCharacter }) => {
+    // 暂停期间仍消费旧指令，避免泄露到聊天正文或改写已有头像。
+    if (!featureAvailability.aiAvatarChange) {
+      const remainingText = content.replace(match[0], '').trim()
+      return { handled: true, remainingText, skipTextMessage: !remainingText }
+    }
+
     if (!character) return { handled: false }
 
     const param = match[1].trim()
@@ -3381,7 +3388,7 @@ export const pokeHandler: CommandHandler = {
   pattern: /[\[【]拍一拍[:：]?([^\]】]*)[\]】]/,
   handler: async (match, content, { setMessages, character, chatId }) => {
     // 🔥 使用考虑小号的函数获取用户名
-    const userName = getCurrentUserName()
+    const userName = getCurrentUserName(chatId)
     const aiName = character?.nickname || character?.realName || 'AI'
 
     // 使用AI填写的后缀

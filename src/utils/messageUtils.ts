@@ -219,18 +219,7 @@ export const convertToApiMessages = (
 ): ChatMessage[] => {
   // 过滤后的消息列表
   const filteredMessages = messages.filter(msg => {
-    // 🔥 线下模式：读取所有消息（线上+线下），不失忆
-    if (isOfflineMode) {
-      // 线下模式保留所有消息，不过滤
-      return true
-    }
-    
-    // 🔥 线上模式：过滤掉原始线下对话（sceneMode === 'offline'），只保留线下总结和章节标记
-    if (msg.sceneMode === 'offline' && msg.messageType !== 'offline-summary' && msg.messageType !== 'topic-start') {
-      console.log('🚫 [线上模式] 跳过线下对话:', msg.content?.substring(0, 30))
-      return false
-    }
-
+    // Both scenes share history; scene mode changes presentation, not what AI remembers.
     // 🎭 如果开启"隐藏小剧场历史"，过滤掉所有theatre类型消息
     if (hideTheatreHistory && msg.messageType === 'theatre') {
       console.log('🚫 [小剧场过滤] 已隐藏卡片历史:', msg.theatre?.templateName || '卡片')
@@ -632,6 +621,8 @@ export const convertToApiMessages = (
     // 普通文本消息（包含引用信息）
     // 🔥 优先使用aiReadableContent（包含朋友圈等上下文），如果没有则使用content
     let textContent = msg.aiReadableContent || msg.content
+    if (msg.sceneMode === 'offline' && !isOfflineMode) textContent = `[线下经历，非当前线上场景] ${textContent}`
+    else if (msg.sceneMode !== 'offline' && isOfflineMode) textContent = `[线上聊天记录] ${textContent}`
     if (msg.quotedMessage && msg.quotedMessage.content) {
       // 简化引用内容显示
       let quotedContent = msg.quotedMessage.content

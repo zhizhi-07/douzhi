@@ -3,9 +3,10 @@
  */
 
 import { useState, useEffect, useMemo, useRef } from 'react'
-import { getEmojis, incrementUseCount, addEmoji, clearCache, addEmojisWithTag } from '../utils/emojiStorage'
+import { getEmojis, incrementUseCount, addEmoji, clearCache, addEmojisWithTag, parseEmojiImport } from '../utils/emojiStorage'
 import { emitEmojiSizeChange } from './EmojiContentRenderer'
 import VirtualEmojiGrid from './VirtualEmojiGrid'
+import { readImageUpload } from '../utils/imageUpload'
 import type { Emoji } from '../utils/emojiStorage'
 
 const LAST_TAB_KEY = 'emoji_panel_last_tab'
@@ -39,7 +40,7 @@ const EmojiPanel = ({ show, onClose, onSelect }: EmojiPanelProps) => {
     return saved ? parseInt(saved, 10) : 80 // 默认80px
   })
   const [showJsonTagDialog, setShowJsonTagDialog] = useState(false)
-  const [pendingJsonEmojis, setPendingJsonEmojis] = useState<Array<{url: string, name: string, description: string}>>([])  
+  const [pendingJsonEmojis, setPendingJsonEmojis] = useState<ReturnType<typeof parseEmojiImport>>([])
   const [jsonTag, setJsonTag] = useState('')
   const imageInputRef = useRef<HTMLInputElement>(null)
   const batchImageInputRef = useRef<HTMLInputElement>(null)
@@ -72,7 +73,7 @@ const EmojiPanel = ({ show, onClose, onSelect }: EmojiPanelProps) => {
   const handleSelectEmoji = async (emoji: Emoji) => {
     onSelect(emoji)
     onClose()
-    
+
     // 异步更新使用次数
     void incrementUseCount(emoji.id).catch(error => console.warn('使用次数保存失败:', error))
   }
@@ -89,18 +90,13 @@ const EmojiPanel = ({ show, onClose, onSelect }: EmojiPanelProps) => {
       return
     }
 
-    const reader = new FileReader()
-    reader.onload = (event) => {
-      const url = event.target?.result as string
+    void readImageUpload(file).then(url => {
       const name = file.name.replace(/\.[^/.]+$/, '')
-      
-      // 保存待处理的表情包数据，显示描述输入对话框
       setPendingEmojiData({ url, name })
       setEmojiDescription('')
       setSingleEmojiTag('')
       setShowDescDialog(true)
-    }
-    reader.readAsDataURL(file)
+    }).catch(error => alert(`图片读取失败：${String(error)}`))
 
     setShowImportMenu(false)
   }
@@ -108,7 +104,7 @@ const EmojiPanel = ({ show, onClose, onSelect }: EmojiPanelProps) => {
   // 确认添加表情包
   const handleConfirmAddEmoji = async () => {
     if (!pendingEmojiData) return
-    
+
     if (!emojiDescription.trim()) {
       alert('请输入表情包描述，让AI能理解这个表情的含义')
       return
@@ -116,7 +112,7 @@ const EmojiPanel = ({ show, onClose, onSelect }: EmojiPanelProps) => {
 
     try {
       const tag = singleEmojiTag.trim() || undefined
-      
+
       // 使用带标签的添加方式
       if (tag) {
         await addEmojisWithTag([{
@@ -132,22 +128,22 @@ const EmojiPanel = ({ show, onClose, onSelect }: EmojiPanelProps) => {
         })
       }
       console.log('✅ 表情包添加成功')
-      
+
       // 重新加载表情包列表
       await loadEmojis(true)
-      
+
       // 如果有标签，切换到该标签
       if (tag) {
         setActiveTab(tag)
       }
-      
+
       // 清理状态
       setShowDescDialog(false)
       setPendingEmojiData(null)
       setEmojiDescription('')
       setSingleEmojiTag('')
       if (imageInputRef.current) imageInputRef.current.value = ''
-      
+
       const allEmojis = await getEmojis()
       alert(`✅ 表情包添加成功${tag ? `到 "${tag}" 分类` : ''}！\n当前共有 ${allEmojis.length} 个表情包`)
     } catch (error) {
@@ -165,28 +161,13 @@ const EmojiPanel = ({ show, onClose, onSelect }: EmojiPanelProps) => {
     reader.onload = async (event) => {
       const content = event.target?.result as string
       try {
-        const parsed = JSON.parse(content)
-        let emojiList: Array<{url: string, name: string, description: string}> = []
-        
-        if (Array.isArray(parsed)) {
-          emojiList = parsed.filter(item => item.url).map(item => ({
-            url: item.url,
-            name: item.name || '',
-            description: item.description || item.name || ''
-          }))
-        } else if (parsed.emojis && Array.isArray(parsed.emojis)) {
-          emojiList = parsed.emojis.filter((item: any) => item.url).map((item: any) => ({
-            url: item.url,
-            name: item.name || '',
-            description: item.description || item.name || ''
-          }))
-        }
-        
+        const emojiList = parseEmojiImport(content)
+
         if (emojiList.length === 0) {
           alert('JSON文件中没有找到有效的表情包数据')
           return
         }
-        
+
         // 保存解析结果，显示标签选择对话框
         setPendingJsonEmojis(emojiList)
         setJsonTag('')
@@ -204,27 +185,27 @@ const EmojiPanel = ({ show, onClose, onSelect }: EmojiPanelProps) => {
   // 确认JSON导入（带标签）
   const handleConfirmJsonImport = async () => {
     if (pendingJsonEmojis.length === 0) return
-    
+
     try {
       const tag = jsonTag.trim() || undefined
       const addedCount = await addEmojisWithTag(
         pendingJsonEmojis,
         tag || ''
       )
-      
+
       console.log('✅ JSON导入成功:', addedCount, '个')
       await loadEmojis(true)
-      
+
       // 如果有标签，切换到该标签
       if (tag) {
         setActiveTab(tag)
       }
-      
+
       // 清理状态
       setShowJsonTagDialog(false)
       setPendingJsonEmojis([])
       setJsonTag('')
-      
+
       alert(`✅ 成功导入 ${addedCount} 个表情包${tag ? `到 "${tag}" 分类` : ''}！`)
     } catch (error) {
       console.error('❌ JSON导入失败:', error)
@@ -249,19 +230,9 @@ const EmojiPanel = ({ show, onClose, onSelect }: EmojiPanelProps) => {
     }
 
     // 读取所有图片
-    const readPromises = imageFiles.map(file => {
-      return new Promise<{url: string, name: string}>((resolve, reject) => {
-        const reader = new FileReader()
-        reader.onload = (event) => {
-          resolve({
-            url: event.target?.result as string,
-            name: file.name.replace(/\.[^/.]+$/, '')
-          })
-        }
-        reader.onerror = reject
-        reader.readAsDataURL(file)
-      })
-    })
+    const readPromises = imageFiles.map(async file => ({
+      url: await readImageUpload(file), name: file.name.replace(/\.[^/.]+$/, '')
+    }))
 
     Promise.all(readPromises).then(results => {
       setPendingBatchEmojis(results)
@@ -279,7 +250,7 @@ const EmojiPanel = ({ show, onClose, onSelect }: EmojiPanelProps) => {
   // 确认批量导入
   const handleConfirmBatchImport = async () => {
     if (pendingBatchEmojis.length === 0) return
-    
+
     if (!batchTag.trim()) {
       alert('请输入标签分类')
       return
@@ -295,22 +266,22 @@ const EmojiPanel = ({ show, onClose, onSelect }: EmojiPanelProps) => {
         ...e,
         description: batchDescription.trim()
       }))
-      
+
       const addedCount = await addEmojisWithTag(emojisWithDesc, batchTag.trim())
       console.log('✅ 批量导入成功:', addedCount, '个')
-      
+
       await loadEmojis(true)
-      
+
       // 切换到新导入的标签
       setActiveTab(batchTag.trim())
-      
+
       // 清理状态
       setShowBatchImportDialog(false)
       setPendingBatchEmojis([])
       setBatchTag('')
       setBatchDescription('')
       if (batchImageInputRef.current) batchImageInputRef.current.value = ''
-      
+
       alert(`✅ 成功导入 ${addedCount} 个表情包到 "${batchTag.trim()}" 分类！`)
     } catch (error) {
       console.error('❌ 批量导入失败:', error)
@@ -358,7 +329,7 @@ const EmojiPanel = ({ show, onClose, onSelect }: EmojiPanelProps) => {
         className="fixed inset-0 bg-black/20 z-40"
         onClick={onClose}
       />
-      
+
       {/* 表情包面板 */}
       <div role="dialog" aria-modal="true" aria-label="表情包" className="fixed bottom-0 left-0 right-0 bg-white rounded-t-3xl z-50 max-h-[60vh] flex flex-col shadow-2xl">
         {/* 顶部标签栏 */}
@@ -413,8 +384,8 @@ const EmojiPanel = ({ show, onClose, onSelect }: EmojiPanelProps) => {
         {/* 导入菜单 */}
         {showImportMenu && (
           <>
-            <div 
-              className="fixed inset-0 z-50" 
+            <div
+              className="fixed inset-0 z-50"
               onClick={() => setShowImportMenu(false)}
             />
             <div className="absolute bottom-20 right-4 bg-white rounded-2xl shadow-2xl border border-gray-200 overflow-hidden z-50">
@@ -498,7 +469,7 @@ const EmojiPanel = ({ show, onClose, onSelect }: EmojiPanelProps) => {
             />
             <div className="fixed inset-x-4 top-1/2 -translate-y-1/2 z-[70] bg-white rounded-3xl p-6 shadow-2xl max-w-md mx-auto">
               <h2 className="text-lg font-semibold mb-4">添加表情包描述</h2>
-              
+
               {/* 预览图片 */}
               <div className="mb-4 flex justify-center">
                 <img
@@ -507,7 +478,7 @@ const EmojiPanel = ({ show, onClose, onSelect }: EmojiPanelProps) => {
                   className="w-32 h-32 object-cover rounded-xl border-2 border-gray-200"
                 />
               </div>
-              
+
               <div className="mb-4">
                 <label className="block text-sm text-gray-600 mb-2">
                   表情包描述 *
@@ -589,14 +560,14 @@ const EmojiPanel = ({ show, onClose, onSelect }: EmojiPanelProps) => {
             />
             <div className="fixed inset-x-4 top-1/2 -translate-y-1/2 z-[70] bg-white rounded-3xl p-6 shadow-2xl max-w-md mx-auto max-h-[80vh] overflow-y-auto">
               <h2 className="text-lg font-semibold mb-4">导入JSON表情包</h2>
-              
+
               {/* 预览数量 */}
               <div className="mb-4 p-3 bg-green-50 rounded-xl">
                 <div className="text-sm text-green-700">
                   ✅ 已解析 <span className="font-bold">{pendingJsonEmojis.length}</span> 个表情包
                 </div>
               </div>
-              
+
               {/* 标签输入 */}
               <div className="mb-4">
                 <label className="block text-sm text-gray-600 mb-2">
@@ -666,7 +637,7 @@ const EmojiPanel = ({ show, onClose, onSelect }: EmojiPanelProps) => {
             />
             <div className="fixed inset-x-4 top-1/2 -translate-y-1/2 z-[70] bg-white rounded-3xl p-6 shadow-2xl max-w-md mx-auto max-h-[80vh] overflow-y-auto">
               <h2 className="text-lg font-semibold mb-4">批量导入表情包</h2>
-              
+
               {/* 预览图片网格 */}
               <div className="mb-4">
                 <div className="text-sm text-gray-600 mb-2">已选择 {pendingBatchEmojis.length} 张图片</div>
@@ -686,7 +657,7 @@ const EmojiPanel = ({ show, onClose, onSelect }: EmojiPanelProps) => {
                   )}
                 </div>
               </div>
-              
+
               {/* 标签输入 */}
               <div className="mb-4">
                 <label className="block text-sm text-gray-600 mb-2">

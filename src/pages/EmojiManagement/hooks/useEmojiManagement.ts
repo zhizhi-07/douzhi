@@ -11,7 +11,7 @@ import {
   clearAllEmojis,
   type Emoji
 } from '../../../utils/emojiStorage'
-import { compressAndConvertToBase64 } from '../../../utils/imageUtils'
+import { readImageUpload } from '../../../utils/imageUpload'
 
 export const useEmojiManagement = () => {
   const [emojis, setEmojis] = useState<Emoji[]>([])
@@ -47,8 +47,7 @@ export const useEmojiManagement = () => {
     }
 
     try {
-      const base64 = await compressAndConvertToBase64(file, 400, 400, 0.8)
-      const dataUrl = `data:image/jpeg;base64,${base64}`
+      const dataUrl = await readImageUpload(file)
       setNewEmojiUrl(dataUrl)
     } catch (error) {
       console.error('压缩表情包图片失败:', error)

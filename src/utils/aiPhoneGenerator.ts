@@ -328,6 +328,9 @@ export const generateAIPhoneContent = async (
     // 使用文本解析器代替JSON解析
     const { parsePhoneContent } = await import('./phoneContentParser')
     const phoneContent = parsePhoneContent(response, characterId, characterName)
+    const sections = [phoneContent.contacts, phoneContent.wechatChats, phoneContent.browserHistory, phoneContent.taobaoOrders,
+      phoneContent.alipayBills, phoneContent.photos, phoneContent.notes, phoneContent.musicPlaylist, phoneContent.footprints, phoneContent.forumPosts]
+    if (!sections.some(items => items.length > 0)) throw new Error('AI未返回有效手机内容，请重试生成；未保存空记录')
     
     // 保存到历史记录
     savePhoneHistory(characterId, phoneContent)
