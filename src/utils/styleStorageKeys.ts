@@ -10,7 +10,7 @@ const STYLE_KEYS = new Set([
   'hide_message_timestamp', 'timestamp_in_bubble', 'font_size', 'font_color'
 ])
 export const isStyleStorageKey = (key: string): boolean => STYLE_KEYS.has(key) ||
-  /^(?:global_(?:button|background|font|text|theme|decoration)(?:_|$)|chat_(?:top_bar|bottom_bar|plus_button|emoji_button|send_button)(?:_|$)|(?:user_|ai_)?avatar_(?:frame|shape|size)(?:_|$)|hide_avatar(?:_|$)|(?:user|ai)_(?:bubble_color|text_color|bubble_css)_|wallpaper_|chat_background(?:_|$)|offline-bg-|desktop-time-bg-(?:scale|x|y)$)/.test(key)
+  /^(?:global_(?:button|background|font|text|theme|decoration)(?:_|$)|chat_(?:top_bar|bottom_bar|plus_button|emoji_button|send_button)(?:_|$)|(?:user_|ai_)?avatar_(?:frame|shape|size)(?:_|$)|hide_avatar(?:_|$)|(?:user|ai)_(?:bubble_color|text_color|bubble_css)_|chat_wallpaper_|wallpaper_|chat_background(?:_|$)|offline-bg-|desktop-time-bg-(?:scale|x|y)$)/.test(key)
 
 export function isStyleRecord(database: string, store: string, key: IDBValidKey): boolean {
   // User/account/character portraits are identity data, not avatar frames.

@@ -1,3 +1,4 @@
+import { featureAvailability } from '../config/featureAvailability'
 import { useNavigate } from 'react-router-dom'
 import React, { useState, useRef, useEffect } from 'react'
 import StatusBar from '../components/StatusBar'
@@ -47,12 +48,9 @@ const Desktop = () => {
   // 加载桌面背景
   useEffect(() => {
     const loadDesktopBg = async () => {
-      // 如果已经有缓存，跳过
-      if (desktopBg) return
-
       // 从 IndexedDB 加载
       const bg = await getImage('desktop_bg')
-      if (bg) setDesktopBg(bg)
+      setDesktopBg(bg || null)
     }
     loadDesktopBg()
 
@@ -916,7 +914,7 @@ const Desktop = () => {
                     { id: 'homeland', Icon: CalendarIcon, label: '行程', route: '/ai-schedule' },
                     { id: 'desktop-game', Icon: GameIcon, label: '游戏', route: '/game-list' },
                     // { id: 'world-map', Icon: MapIcon, label: '世界地图', route: '/map' }  // 已隐藏
-                  ].map((app, index) => {
+                  ].filter(app => app.id !== 'desktop-theater' || featureAvailability.desktopTheatre).map((app, index) => {
                     const customIcon = getCustomIcon(app.id)
                     return (
                       <div key={index} className="flex flex-col items-center gap-1">

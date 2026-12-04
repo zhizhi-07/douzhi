@@ -21,19 +21,6 @@ const MainLayout = () => {
     useEffect(() => {
         const loadCustomIcons = async () => {
             try {
-                // 优先从 sessionStorage 读取预加载的图标
-                const preloaded = sessionStorage.getItem('__preloaded_icons__')
-                if (preloaded) {
-                    const icons = JSON.parse(preloaded)
-                    setCustomIcons(icons)
-
-                    // 如果有全局背景，使用全局背景
-                    if (icons['global-background']) {
-                        setWechatBg(icons['global-background'])
-                        return
-                    }
-                }
-
                 let icons = await getAllUIIcons()
                 if (Object.keys(icons).length === 0) {
                     const saved = localStorage.getItem('ui_custom_icons')
@@ -43,9 +30,7 @@ const MainLayout = () => {
                 }
                 setCustomIcons(icons)
 
-                if (icons['global-background']) {
-                    setWechatBg(icons['global-background'])
-                }
+                setWechatBg(icons['global-background'] || await getImage('wechat_bg') || '')
             } catch (error) {
                 console.error('加载自定义图标失败:', error)
             }
@@ -57,36 +42,12 @@ const MainLayout = () => {
             loadCustomIcons()
         }
         window.addEventListener('uiIconsChanged', handleIconsChange)
+        window.addEventListener('wechatBackgroundUpdate', handleIconsChange)
 
         return () => {
             window.removeEventListener('uiIconsChanged', handleIconsChange)
+            window.removeEventListener('wechatBackgroundUpdate', handleIconsChange)
         }
-    }, [])
-
-    // 加载微信背景（如果没有全局背景）
-    useEffect(() => {
-        const loadWechatBg = async () => {
-            // 如果已经有全局背景（在 loadCustomIcons 中设置），就不加载单独的微信背景
-            const icons = await getAllUIIcons()
-            if (icons['global-background']) return
-
-            if (wechatBg && !wechatBg.startsWith('blob:')) return // 如果已有背景且不是blob（可能是预加载的），暂不重复加载
-
-            const bg = await getImage('wechat_bg')
-            if (bg) setWechatBg(bg)
-        }
-        loadWechatBg()
-
-        const handleBgUpdate = async () => {
-            console.log('📡 MainLayout: 收到背景更新事件')
-            const icons = await getAllUIIcons()
-            if (!icons['global-background']) {
-                const bg = await getImage('wechat_bg')
-                setWechatBg(bg || '')
-            }
-        }
-        window.addEventListener('wechatBackgroundUpdate', handleBgUpdate)
-        return () => window.removeEventListener('wechatBackgroundUpdate', handleBgUpdate)
     }, [])
 
     return (

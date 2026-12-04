@@ -1,3 +1,4 @@
+import { featureAvailability } from '../config/featureAvailability'
 /**
  * 全局美化页面 - 界面图标自定义预览
  * 提供聊天界面和主界面的图标美化功能
@@ -20,6 +21,7 @@ import {
   migrateFromLocalStorage
 } from '../utils/iconStorage'
 import { getImage, saveImage } from '../utils/unifiedStorage'
+import { readImageUpload } from '../utils/imageUpload'
 
 // 图标名称映射表
 const iconNameMap: Record<string, string> = {
@@ -173,71 +175,12 @@ const GlobalDecoration = () => {
   // 加载背景图片
   useEffect(() => {
     const loadBackgrounds = async () => {
-      if (!desktopBg) {
-        const desktop = await getImage('desktop_bg')
-        if (desktop) setDesktopBg(desktop)
-      }
-      if (!wechatBg) {
-        const wechat = await getImage('wechat_bg')
-        if (wechat) setWechatBg(wechat)
-      }
+      const [desktop, wechat] = await Promise.all([getImage('desktop_bg'), getImage('wechat_bg')])
+      setDesktopBg(desktop || '')
+      setWechatBg(wechat || '')
     }
     loadBackgrounds()
   }, [])
-
-  // 压缩图片
-  const compressImage = (file: File, maxWidth: number, maxHeight: number, quality: number): Promise<Blob> => {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader()
-      reader.onload = (e) => {
-        const img = new Image()
-        img.onload = () => {
-          const canvas = document.createElement('canvas')
-          let width = img.width
-          let height = img.height
-
-          if (width > maxWidth || height > maxHeight) {
-            const ratio = Math.min(maxWidth / width, maxHeight / height)
-            width = width * ratio
-            height = height * ratio
-          }
-
-          canvas.width = width
-          canvas.height = height
-
-          const ctx = canvas.getContext('2d')
-          if (!ctx) {
-            reject(new Error('无法获取canvas上下文'))
-            return
-          }
-
-          const isPNG = file.type === 'image/png' || file.name.toLowerCase().endsWith('.png')
-
-          if (!isPNG) {
-            ctx.fillStyle = '#FFFFFF'
-            ctx.fillRect(0, 0, width, height)
-          }
-
-          ctx.drawImage(img, 0, 0, width, height)
-
-          const outputFormat = isPNG ? 'image/png' : 'image/jpeg'
-          const outputQuality = isPNG ? 1.0 : quality
-
-          canvas.toBlob((blob) => {
-            if (blob) {
-              resolve(blob)
-            } else {
-              reject(new Error('图片压缩失败'))
-            }
-          }, outputFormat, outputQuality)
-        }
-        img.onerror = () => reject(new Error('图片加载失败'))
-        img.src = e.target?.result as string
-      }
-      reader.onerror = () => reject(new Error('文件读取失败'))
-      reader.readAsDataURL(file)
-    })
-  }
 
   // 处理图标上传
   const handleIconUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -256,20 +199,14 @@ const GlobalDecoration = () => {
     }
 
     try {
-      const isBackground = currentEditingIcon.includes('-bg')
-      const maxWidth = isBackground ? 800 : 200
-      const maxHeight = isBackground ? 400 : 200
-      const quality = 0.8
-
-      const compressedBlob = await compressImage(file, maxWidth, maxHeight, quality)
-      const result = URL.createObjectURL(compressedBlob)
+      const result = await readImageUpload(file)
 
       const desktopAppIds = ['wechat-app', 'couple-space', 'worldbook', 'music-app', 'customize', 'decoration', 'instagram', 'aiphone', 'api-config', 'global-memory', 'desktop-calendar', 'desktop-theater', 'homeland', 'desktop-game']
       const backgroundIds = ['desktop-wallpaper', 'wechat-wallpaper']
 
       if (backgroundIds.includes(currentEditingIcon)) {
         const key = currentEditingIcon === 'desktop-wallpaper' ? 'desktop_bg' : 'wechat_bg'
-        await saveImage(key, compressedBlob)
+        await saveImage(key, result)
 
         if (currentEditingIcon === 'desktop-wallpaper') {
           setDesktopBg(result)
@@ -279,7 +216,7 @@ const GlobalDecoration = () => {
           window.dispatchEvent(new Event('wechatBackgroundUpdate'))
         }
       } else if (desktopAppIds.includes(currentEditingIcon)) {
-        await saveDesktopIcon(currentEditingIcon, compressedBlob)
+        await saveDesktopIcon(currentEditingIcon, result)
 
         const existingIndex = desktopIcons.findIndex(item => item.appId === currentEditingIcon)
         let newDesktopIcons
@@ -291,7 +228,7 @@ const GlobalDecoration = () => {
         }
         setDesktopIcons(newDesktopIcons)
       } else {
-        await saveUIIcon(currentEditingIcon, compressedBlob)
+        await saveUIIcon(currentEditingIcon, result)
 
         const newIcons = {
           ...customIcons,
@@ -772,7 +709,7 @@ const GlobalDecoration = () => {
           { id: 'desktop-theater', label: '小剧场', icon: <ImageIcon className="w-5 h-5 text-indigo-500" /> },
           { id: 'homeland', label: '行程', icon: <CalendarIcon className="w-5 h-5 text-blue-500" /> },
           { id: 'desktop-game', label: '游戏', icon: <GameIcon className="w-5 h-5 text-emerald-500" /> }
-        ].map(app => {
+        ].filter(app => app.id !== 'desktop-theater' || featureAvailability.desktopTheatre).map(app => {
           const customIcon = desktopIcons.find(i => i.appId === app.id)?.icon
           const isPNG = customIcon && (customIcon.includes('image/png') || customIcon.toLowerCase().endsWith('.png'))
           return (

@@ -79,3 +79,33 @@ todo.md
 # Browser test artifacts
 test-results/
 playwright-report/
+
+# Only keep the public documentation index.
+!docs/
+docs/**
+!docs/README.md
+
+# Private local material must stay outside the public repository.
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+.kiro/
+tests/
+playwright.config.ts
+vitest.config.ts
+*_backup_old.txt
+temp_*.txt
+
+# Archived non-runtime files must not be re-added accidentally.
+/public/homeland_temp/
+/public/homeland_source/
+/public/import-tool.html
+/public/**/*.meta
+/memes_import.json
+/SHOP_INTEGRATION_GUIDE.tsx
+/src/**/temp_*.ts
+/src/**/*.md
+/测试*.css

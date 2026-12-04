@@ -23,7 +23,7 @@ const OfflineChat = () => {
     return <div className="flex items-center justify-center h-screen">角色ID不存在</div>
   }
 
-  const chatState = useChatState(id || '')
+  const chatState = useChatState(id || '', 'offline')
   const [error, setError] = useState<string | null>(null)
 
   const chatAI = useChatAI(
@@ -35,6 +35,7 @@ const OfflineChat = () => {
   )
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
+  const lastOfflineMessageId = useRef<number | undefined>()
   const [inputValue, setInputValue] = useState('')
   const [useStreaming, setUseStreaming] = useState(false)
   const [showBeautifySettings, setShowBeautifySettings] = useState(false)
@@ -53,7 +54,12 @@ const OfflineChat = () => {
 
   // 自动滚动
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    const history = chatState.messages.filter(message => message.sceneMode === 'offline')
+    const latest = history[history.length - 1]?.id
+    if (latest !== lastOfflineMessageId.current) {
+      lastOfflineMessageId.current = latest
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    }
   }, [chatState.messages])
 
   // 🔥 首次加载时滚动到底部（确保DOM渲染完成后执行）
@@ -717,8 +723,13 @@ const OfflineChat = () => {
       {/* Messages - 阅读区域 */}
       <div className="flex-1 overflow-y-auto pb-32 pt-28 px-4 scrollbar-thin scrollbar-thumb-gray-200 scrollbar-track-transparent">
         <div className="max-w-2xl mx-auto">
+          {chatState.hasMoreMessages && (
+            <button className="block mx-auto mb-6 text-sm text-gray-500" disabled={chatState.isLoadingMessages} onClick={() => chatState.loadMoreMessages()}>
+              {chatState.isLoadingMessages ? '加载历史中…' : '加载更早的线下记录'}
+            </button>
+          )}
            
-          {!bubbleCssLoaded ? (
+          {!bubbleCssLoaded || (chatState.isLoadingMessages && offlineMessages.length === 0) ? (
             <div className="flex items-center justify-center h-96 text-gray-400 text-sm font-serif tracking-widest animate-pulse">
               正在翻开书页...
             </div>

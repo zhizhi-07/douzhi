@@ -1,3 +1,4 @@
+import { featureAvailability } from '../config/featureAvailability'
 import { canViewMoment } from './momentVisibility'
 /**
  * AI聊天API调用服务
@@ -320,6 +321,8 @@ export const buildOfflinePrompt = async (character: Character, userName: string 
     userPersona = `\n- ${userName2}的人设：${userInfo.persona}（你需要根据这些信息调整对TA的态度和回复方式）`
   }
   
+  const sharedMemories = await buildUnifiedMemoryContext(character.id, actualUserName)
+
   // 检查是否有自定义预设
   const customPreset = localStorage.getItem('offline-preset')
   console.log('🔍 [线下预设] 检查 localStorage:', customPreset ? '存在' : '不存在')
@@ -445,7 +448,7 @@ ${userNickname && userRealName !== userNickname
         console.log(finalPrompt)
         console.log('═══════════════════════════════════════')
         
-        return finalPrompt
+        return finalPrompt + sharedMemories
       } else {
         console.warn('⚠️ [线下预设] customPrompt 为空，使用默认提示词')
       }
@@ -544,7 +547,7 @@ ${userNickname && userRealName !== userNickname
   console.log(`📏 [线下提示词] 总长度: ${finalPrompt.length} 字符`)
   console.log('═══════════════════════════════════════')
   
-  return finalPrompt
+  return finalPrompt + sharedMemories
 }
 
 /**
@@ -790,8 +793,7 @@ export const buildSystemPrompt = async (character: Character, userName: string =
       : ((userInfo.realName && userInfo.realName !== '用户') ? userInfo.realName : userName)
   
   // 🎭 面具人设（面具模式下使用）
-  const maskPersona = isUsingMask ? maskInfo.persona : undefined
-  const maskSignature = isUsingMask ? maskInfo.signature : undefined
+  const userPersona = isSubAccount ? '' : isUsingMask ? (maskInfo.persona || '') : (userInfo.persona || '')
 
   // 对所有角色字段应用变量替换
   // 🔥 角色卡中的 {{user}} 变量始终指向主账号（设定中的人物关系）
@@ -996,7 +998,7 @@ ${userNickname}正在申请领养宠物，等待你确认中。
 
   // 关系证据与熟悉度标定（防止无端"很熟"）
   // 小号模式下，强制视为陌生人
-  const personaText = isSubAccount ? '' : ((userInfo.persona || '') + (character.personality || ''))
+  const personaText = isSubAccount ? '' : (userPersona + (character.personality || ''))
   const personaSuggestsIntimate = isSubAccount ? false : /恋|情侣|对象|男朋友|女朋友|伴侣|cp/i.test(personaText)
   const relation = isSubAccount ? null : getCoupleSpaceRelation()
   const isCoupleActive = isSubAccount ? false : !!(relation && relation.status === 'active' && relation.characterId === character.id)
@@ -1293,7 +1295,7 @@ ${fullStatus}
       .replace(/\{scheduleHint\}/g, scheduleHint)
       .replace(/\{lastGapHint\}/g, lastGapHint || '')
       .replace(/\{timeSinceLastMessage\}/g, timeSinceLastMessage || '刚刚')
-      .replace(/\{userPersona\}/g, userInfo.persona || '')
+      .replace(/\{userPersona\}/g, userPersona)
       .replace(/\{emojiListPrompt\}/g, emojiListPrompt)
       .replace(/\{aiMomentsPostPrompt\}/g, aiMomentsPostPrompt)
       .replace(/\{aiMemosContext\}/g, aiMemosContext)
@@ -1339,6 +1341,11 @@ ${(() => {
   }
   return ''
 })()}
+
+## [当前对话对象]
+- **姓名**：${userRealName}
+- **昵称**：${userNickname}
+${userPersona ? `- **人设**：${userPersona}` : ''}
 
 ${useCustomPrompt && customPromptSettings?.modules.customPrompt ? replaceTemplateVars(customPromptSettings.modules.customPrompt) : `# 💬 聊天风格 (Chat Style)
 **模式：手机即时通讯 (IM Mode)**
@@ -1399,6 +1406,8 @@ ${statusExpired ? `⚠️ **状态过期**：请先用 [状态:...] 补全行程
 ${userInfoChangeContext}
 ${momentsListPrompt}
 
+${featureAvailability.aiAvatarChange ? '' : '【功能暂停】AI 自主换头像暂时停用，不要输出换头像指令或声称已更换头像。'}
+
 ${useCustomPrompt && customPromptSettings?.modules.commands ? replaceTemplateVars(customPromptSettings.modules.commands) : `【可用指令】
 
 ${isEarlyConversation && !isIntimateRelation ? '⚠️ 初次对话：除了 [状态:...] 外，不要主动用其他功能，等对方先用或要求时再跟进。\n' : ''}
@@ -1408,7 +1417,7 @@ ${aiMomentsPostPrompt}
 - **状态**：[状态:地点|行程:场景]（⚠️必须以[状态:开头，禁止[外卖:状态:...]！）
 - **自我管理**：
   - [网名:xxx]、[个性签名:xxx] — 觉得现在的名字/签名不符合心情了？**随时可以自己改！**
-  - [换头像:用户头像] / [换头像:图片:消息ID] — 用对方头像或对方发的图片当头像
+${featureAvailability.aiAvatarChange ? '  - [换头像:用户头像] / [换头像:图片:消息ID] — 用对方头像或对方发的图片当头像' : ''}
 - **消息互动**：
   - [撤回消息:内容:理由] — 发错字了？说错话后悔了？**直接撤回！**像真人一样会有手滑的时候。
   - [引用:关键词 回复:你的回复] — 针对对方某句话单独回应。
@@ -1436,7 +1445,7 @@ ${enableTheatreCards ? `- **小剧场卡片**：用 send_theatre_card 工具生�
 ${enableHtmlTheatre ? `
 ## 🎭 中插HTML小剧场
 
-每次回复时，在消息末尾插入一个HTML卡片：
+${htmlTheatreMode === 'smart' ? '仅当当前话题自然适合用卡片表达时才插入HTML卡片；普通闲聊不生成，不要每次回复都生成。' : '每次回复时，在消息末尾插入一个HTML卡片：'}
 
 **格式**：
 [小剧场HTML]<div style="...">完整HTML</div>[/小剧场HTML]
@@ -1527,6 +1536,7 @@ ${lorebookBottom}`
  * ⚠️ 精简版：只给模型看少量、短句的记忆，避免占用太多 tokens
  */
 const buildUnifiedMemoryContext = async (characterId: string, userName: string): Promise<string> => {
+  if (!isMainAccount()) return ''
   try {
     const { unifiedMemoryService } = await import('../services/unifiedMemoryService')
     const memories = await unifiedMemoryService.getMemoriesByCharacter(characterId)

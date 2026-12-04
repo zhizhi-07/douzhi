@@ -17,7 +17,7 @@ export const usePoke = (
     if (!id || !character) return
     
     // 🔥 使用考虑小号的函数获取用户名
-    const userName = getCurrentUserName()
+    const userName = getCurrentUserName(id)
     const aiName = character.nickname || character.realName
     const pokeSuffix = character.pokeSuffix || ''
     

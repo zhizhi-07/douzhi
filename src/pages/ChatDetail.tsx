@@ -73,7 +73,7 @@ const ChatDetail = () => {
   const { id } = useParams<{ id: string }>()
 
   // 核心状态
-  const chatState = useChatState(id || '')
+  const chatState = useChatState(id || '', 'online')
 
   // 使用新的hooks
   const { wallpaperStyle, hasCustomWallpaper } = useWallpaper(id)

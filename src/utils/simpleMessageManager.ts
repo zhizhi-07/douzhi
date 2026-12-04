@@ -131,8 +131,10 @@ export async function ensureMessagesLoaded(chatId: string): Promise<Message[]> {
   return readStorage(key)
 }
 
-export async function loadMessagesPaginated(chatId: string, limit = 50, offset = 0) {
-  const messages = await ensureMessagesLoaded(chatId)
+export async function loadMessagesPaginated(chatId: string, limit = 50, offset = 0, sceneMode?: 'online' | 'offline') {
+  const history = await ensureMessagesLoaded(chatId)
+  // Filter before paging so a long scene cannot hide the other scene's history.
+  const messages = sceneMode ? history.filter(message => sceneMode === 'offline' ? message.sceneMode === 'offline' : message.sceneMode !== 'offline') : history
   const total = messages.length
   const end = Math.max(0, total - Math.max(0, offset))
   const start = Math.max(0, end - Math.max(0, limit))

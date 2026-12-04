@@ -29,11 +29,13 @@ function initDB(): Promise<IDBDatabase> {
     const request = indexedDB.open(DB_NAME, DB_VERSION)
 
     request.onerror = () => {
+      dbInitPromise = null
       reject(new Error('打开数据库失败'))
     }
 
     request.onsuccess = () => {
       dbInstance = request.result
+      dbInstance.onversionchange = () => { request.result.close(); dbInstance = null; dbInitPromise = null }
       resolve(dbInstance)
     }
 
@@ -63,11 +65,8 @@ export async function setItem(key: string, value: any): Promise<void> {
     return new Promise((resolve, reject) => {
       const request = store.put(value, key)
       
-      request.onsuccess = () => {
-        // 等待事务完成，确保数据已写入磁盘
-        transaction.oncomplete = () => resolve()
-        transaction.onerror = () => reject(new Error('事务失败'))
-      }
+      transaction.oncomplete = () => resolve()
+      transaction.onabort = transaction.onerror = () => reject(transaction.error || new Error('事务中止，数据未保存'))
       request.onerror = () => reject(new Error('保存数据失败'))
     })
   } catch (error) {
@@ -111,7 +110,8 @@ export async function removeItem(key: string): Promise<void> {
     return new Promise((resolve, reject) => {
       const request = store.delete(key)
       
-      request.onsuccess = () => resolve()
+      transaction.oncomplete = () => resolve()
+      transaction.onabort = transaction.onerror = () => reject(transaction.error || new Error('删除事务中止'))
       request.onerror = () => reject(new Error('删除数据失败'))
     })
   } catch (error) {

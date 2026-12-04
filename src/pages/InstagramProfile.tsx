@@ -299,7 +299,7 @@ ${charInfo.join('\n')}
                   <div className="w-full h-full rounded-full bg-white/50 animate-pulse" />
                 ) : (
                   (() => {
-                    const avatarSrc = character?.avatar || (npc?.avatar && npc.avatar !== '/default-avatar.png' ? npc.avatar : null) || userInfo.avatar
+                    const avatarSrc = userId ? (character?.avatar || (npc?.avatar && npc.avatar !== '/default-avatar.png' ? npc.avatar : null)) : userInfo.avatar
                     const displayName = npc?.name || character?.nickname || character?.realName || userInfo.nickname || userInfo.realName || '我'
                     return avatarSrc ? (
                       <img
